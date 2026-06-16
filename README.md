@@ -141,5 +141,5 @@ inline fixtures, so it needs no sample data and no browser.
 
 ## Greetz
 
-Big thanks to @[NtLoadDriverEx](https://github.com/NtLoadDriverEx) for the original proof
+Big thanks to [NtLoadDriverEx](https://github.com/NtLoadDriverEx) for the original proof
 of concept and much help along the way.
