@@ -133,7 +133,7 @@ function scrollToFraction(f) {
         <div class="pointer-events-none sticky top-0 z-0 h-0">
           <!-- -top-3 cancels the scroll container's py-3 top padding (no top gap);
                h-screen overshoots the bottom (clipped, no bottom gap). -->
-          <div class="absolute left-24 -top-3 h-screen border-l border-dotted border-muted" />
+          <div class="absolute left-24 -top-3 hidden h-screen border-l border-dotted border-muted sm:block" />
         </div>
         <div :style="{ height: totalSize + 'px', position: 'relative', width: '100%' }">
           <div

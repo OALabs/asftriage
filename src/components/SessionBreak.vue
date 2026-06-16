@@ -24,7 +24,7 @@ const flagCount = computed(() => (flags.bySession[props.meta.sessionId] || []).l
 <template>
   <!-- full-width page break between sessions; -mx-3 bleeds past the scroll padding -->
   <div class="my-4 -mx-3 border-y-2 border-dashed border-accentfg/60 bg-surface2 px-4 py-3">
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2 sm:flex-nowrap">
       <span
         class="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase"
         :class="
@@ -35,7 +35,7 @@ const flagCount = computed(() => (flags.bySession[props.meta.sessionId] || []).l
         >{{ meta.kind }}</span
       >
       <span class="text-sm font-semibold text-fg">{{ meta.slug || meta.sessionId.slice(0, 8) }}</span>
-      <span class="font-mono text-[10px] text-muted">{{ meta.sessionId }}</span>
+      <span class="hidden font-mono text-[10px] text-muted sm:inline">{{ meta.sessionId }}</span>
       <span v-if="flagCount" class="flex items-center gap-0.5 text-xs text-muted">
         <Icon name="triangle" :size="11" /> {{ flagCount }}
       </span>
@@ -44,7 +44,7 @@ const flagCount = computed(() => (flags.bySession[props.meta.sessionId] || []).l
 
     <div class="mt-1 truncate text-xs text-muted">{{ meta.project || '—' }}</div>
 
-    <div class="mt-2 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-muted">
+    <div class="mt-2 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-muted sm:gap-x-4">
       <span>{{ meta.eventCount.toLocaleString() }} events</span>
       <span>{{ toolTotal.toLocaleString() }} tool calls</span>
       <span>{{ (meta.models || []).join(', ') || '—' }}</span>

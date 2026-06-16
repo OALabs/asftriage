@@ -37,17 +37,17 @@ function toggleType(type) {
 
     <!-- view controls shown for any timeline view (single session or supertimeline) -->
     <template v-if="ws.mode === 'workspace' || ws.mode === 'super'">
-      <div class="h-4 w-px bg-border" />
+      <div class="hidden h-4 w-px bg-border sm:block" />
 
       <button
-        class="flex items-center gap-1 rounded border border-border px-2 py-1 text-fg hover:bg-surface2"
+        class="hidden items-center gap-1 rounded border border-border px-2 py-1 text-fg hover:bg-surface2 sm:flex"
         @click="emit('open-activity')"
       >
         <Icon name="activity" />
         <span>Activity</span>
       </button>
 
-      <div class="h-4 w-px bg-border" />
+      <div class="hidden h-4 w-px bg-border sm:block" />
 
       <div class="flex items-center gap-1">
         <span class="text-muted">Collapse:</span>
@@ -70,7 +70,7 @@ function toggleType(type) {
         </button>
       </div>
 
-      <div class="h-4 w-px bg-border" />
+      <div class="hidden h-4 w-px bg-border sm:block" />
 
       <div class="flex items-center gap-1">
         <label class="flex items-center gap-1 text-fg">

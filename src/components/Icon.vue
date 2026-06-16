@@ -38,6 +38,16 @@ const PATHS = {
     h('rect', { x: 5.5, y: 5.5, width: 8, height: 8, rx: 1 }),
     h('path', { d: 'M3.5 10.5h-1a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v1' }),
   ],
+  download: () => [
+    h('path', { d: 'M8 2v7' }),
+    h('path', { d: 'M5 6.5 8 9.5 11 6.5' }),
+    h('path', { d: 'M3 11v1.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V11' }),
+  ],
+  upload: () => [
+    h('path', { d: 'M8 9.5v-7' }),
+    h('path', { d: 'M5 5 8 2 11 5' }),
+    h('path', { d: 'M3 11v1.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V11' }),
+  ],
 }
 
 // Functional (instance-less) component. Parent-supplied attributes (class, style,

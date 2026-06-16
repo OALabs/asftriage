@@ -24,11 +24,11 @@ const toolTotal = computed(() => Object.values(props.meta.toolHistogram || {}).r
 
 <template>
   <div class="border-b border-border bg-surface text-xs">
-    <div class="flex items-center justify-between px-3 py-1.5">
+    <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 sm:flex-nowrap">
       <button class="flex items-center gap-2 hover:opacity-80" @click="collapsed = !collapsed">
         <Icon name="chevron" :size="15" :class="collapsed ? '' : 'rotate-90'" class="text-muted transition-transform" />
         <span class="font-medium text-fg">{{ meta.slug || meta.sessionId.slice(0, 8) }}</span>
-        <span class="font-mono text-[10px] text-muted">{{ meta.sessionId }}</span>
+        <span class="hidden font-mono text-[10px] text-muted sm:inline">{{ meta.sessionId }}</span>
       </button>
       <div class="flex items-center gap-2">
         <button
@@ -41,7 +41,7 @@ const toolTotal = computed(() => Object.values(props.meta.toolHistogram || {}).r
       </div>
     </div>
 
-    <div v-if="!collapsed" class="space-y-1 px-3 pb-3 text-fg">
+    <div v-if="!collapsed" class="space-y-1 px-3 pb-3 text-fg [overflow-wrap:anywhere] sm:[overflow-wrap:normal]">
       <div><span class="text-muted">Model:</span> {{ (meta.models || []).join(', ') || '—' }}</div>
       <div class="truncate"><span class="text-muted">Project:</span> {{ meta.project || '—' }}</div>
       <div v-if="meta.provider"><span class="text-muted">Provider:</span> {{ meta.provider }}</div>

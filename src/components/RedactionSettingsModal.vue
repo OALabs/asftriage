@@ -44,7 +44,7 @@ function addFilter() {
 </script>
 
 <template>
-  <div class="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-8" @click.self="emit('close')">
+  <div class="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-3 sm:p-8" @click.self="emit('close')">
     <div class="flex max-h-[82vh] w-[44rem] max-w-[92vw] flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-2xl">
       <div class="flex items-center justify-between border-b border-border px-3 py-2">
         <span class="flex items-center gap-2 text-sm font-medium text-fg">
@@ -109,7 +109,7 @@ function addFilter() {
           <input
             v-model="draft.name"
             placeholder="Name"
-            class="w-32 rounded border border-border bg-bg px-2 py-1 text-fg outline-none"
+            class="w-full rounded border border-border bg-bg px-2 py-1 text-fg outline-none sm:w-32"
           />
           <input
             v-model="draft.pattern"
@@ -120,7 +120,7 @@ function addFilter() {
           <input
             v-model="draft.flags"
             placeholder="flags"
-            class="w-16 rounded border border-border bg-bg px-2 py-1 font-mono text-fg outline-none"
+            class="w-full rounded border border-border bg-bg px-2 py-1 font-mono text-fg outline-none sm:w-16"
           />
           <button class="rounded bg-accent px-3 py-1 text-fg hover:opacity-80" @click="addFilter">Add</button>
         </div>

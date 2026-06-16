@@ -38,7 +38,7 @@ function jump(f) {
 
 <template>
   <div class="fixed inset-0 z-40 flex justify-end bg-black/40" @click.self="emit('close')">
-    <div class="flex h-full w-96 flex-col border-l border-border bg-surface shadow-2xl">
+    <div class="flex h-full w-full flex-col border-l border-border bg-surface shadow-2xl sm:w-96">
       <div class="flex items-center justify-between border-b border-border px-3 py-2">
         <span class="flex items-center gap-2 text-sm font-medium text-fg">
           <Icon name="flag" :size="13" /> Flags ({{ flags.flags.length }})

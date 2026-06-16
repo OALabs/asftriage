@@ -207,7 +207,7 @@ watch(
 </script>
 
 <template>
-  <div ref="wrap" class="h-full w-[70px] shrink-0 border-l border-border bg-surface">
+  <div ref="wrap" class="hidden h-full w-[70px] shrink-0 border-l border-border bg-surface sm:block">
     <canvas ref="canvas" class="block cursor-pointer" @mousedown="onDown" />
   </div>
 </template>

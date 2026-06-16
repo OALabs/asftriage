@@ -50,9 +50,9 @@ function flagCount(sessionId) {
 
 <template>
   <div class="h-full overflow-y-auto bg-bg p-4">
-    <GlobalActivityTimeline class="mb-4" />
+    <GlobalActivityTimeline class="mb-4 hidden sm:block" />
 
-    <div class="mb-3 flex items-center gap-3">
+    <div class="mb-3 flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
       <input
         v-model="filter"
         placeholder="Filter sessions (id, slug, project, first prompt)…"

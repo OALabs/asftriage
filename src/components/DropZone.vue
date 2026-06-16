@@ -70,13 +70,13 @@ async function collectEntries(entries) {
 
 <template>
   <div
-    :class="full ? 'flex min-h-0 flex-1 items-center justify-center bg-bg p-10' : 'p-4'"
+    :class="full ? 'flex min-h-0 flex-1 items-center justify-center bg-bg p-4 sm:p-10' : 'p-4'"
     @dragover.prevent="dragging = true"
     @dragleave.prevent="dragging = false"
     @drop.prevent="onDrop"
   >
     <div
-      class="w-full max-w-2xl cursor-pointer rounded-lg border-2 border-dashed p-12 text-center transition"
+      class="w-full max-w-2xl cursor-pointer rounded-lg border-2 border-dashed p-6 text-center transition sm:p-12"
       :class="dragging ? 'border-accentfg bg-surface' : 'border-border bg-surface hover:border-muted'"
       @click="fileInput.click()"
     >

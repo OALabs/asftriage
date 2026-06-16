@@ -14,7 +14,7 @@ function label(sid) {
   <div class="flex items-center gap-1 overflow-x-auto border-b border-border bg-surface px-2 pt-1 text-xs">
     <!-- Sessions is always the first tab, visually distinct -->
     <button
-      class="rounded-t border-x border-t px-3 py-1.5 font-medium"
+      class="shrink-0 rounded-t border-x border-t px-3 py-1.5 font-medium sm:shrink"
       :class="
         ws.mode === 'picker'
           ? 'border-border bg-accent text-fg'
@@ -28,7 +28,7 @@ function label(sid) {
     <!-- Supertimeline pinned tab, present whenever the combined view is open -->
     <div
       v-if="ws.superOpen"
-      class="group flex items-center gap-1 rounded-t border-x border-t px-3 py-1.5"
+      class="group flex shrink-0 items-center gap-1 rounded-t border-x border-t px-3 py-1.5 sm:shrink"
       :class="
         ws.mode === 'super'
           ? 'border-border bg-bg text-fg'
@@ -46,7 +46,7 @@ function label(sid) {
     <div
       v-for="sid in ws.openTabs"
       :key="sid"
-      class="group flex items-center gap-1 rounded-t border-x border-t px-3 py-1.5"
+      class="group flex shrink-0 items-center gap-1 rounded-t border-x border-t px-3 py-1.5 sm:shrink"
       :class="
         ws.mode === 'workspace' && sid === ws.activeTab
           ? 'border-border bg-bg text-fg'

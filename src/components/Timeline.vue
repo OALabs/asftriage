@@ -96,7 +96,7 @@ function scrollToFraction(f) {
         <!-- -top-3 cancels the scroll container's py-3 top padding so the line
              reaches the very top of the viewport (no gap); h-screen overshoots the
              bottom (clipped) so there's no bottom gap either. -->
-        <div class="absolute left-24 -top-3 h-screen border-l border-dotted border-muted" />
+        <div class="absolute left-24 -top-3 hidden h-screen border-l border-dotted border-muted sm:block" />
       </div>
       <div :style="{ height: totalSize + 'px', position: 'relative', width: '100%' }">
         <div

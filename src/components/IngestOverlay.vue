@@ -12,7 +12,7 @@ const mb = (n) => (n / 1_000_000).toFixed(1)
 
 <template>
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
-    <div class="w-96 rounded-lg border border-border bg-surface p-6 shadow-2xl">
+    <div class="w-[88vw] rounded-lg border border-border bg-surface p-4 shadow-2xl sm:w-96 sm:p-6">
       <div class="mb-2 flex items-center justify-between text-sm">
         <span class="font-medium text-fg">Parsing…</span>
         <span class="text-muted">{{ pct }}%</span>

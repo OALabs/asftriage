@@ -51,7 +51,7 @@ async function onLoad(e) {
   <div class="flex items-center gap-3 border-b border-border bg-surface2 px-3 py-1.5 text-xs">
     <img :src="`${base}favicon.png`" alt="" class="h-5 w-5 shrink-0" />
     <span class="text-sm font-semibold tracking-wide text-fg">ASF Triage</span>
-    <span class="text-muted">Agent Session Forensics</span>
+    <span class="hidden text-muted sm:inline">Agent Session Forensics</span>
 
     <div class="ml-auto flex items-center gap-2">
       <button
@@ -60,17 +60,20 @@ async function onLoad(e) {
         @click="toggleTheme"
       >
         <Icon :name="ui.theme === 'dark' ? 'sun' : 'moon'" />
-        <span>{{ ui.theme === 'dark' ? 'Light' : 'Dark' }}</span>
+        <span class="hidden sm:inline">{{ ui.theme === 'dark' ? 'Light' : 'Dark' }}</span>
       </button>
       <button
         v-if="ws.hasSessions"
         class="rounded border border-border px-2 py-1 text-fg hover:bg-surface"
+        title="Save case"
         @click="saveCase"
       >
-        Save case
+        <Icon name="download" :size="14" class="sm:hidden" />
+        <span class="hidden sm:inline">Save case</span>
       </button>
-      <button class="rounded border border-border px-2 py-1 text-fg hover:bg-surface" @click="loadInput.click()">
-        Load case
+      <button class="rounded border border-border px-2 py-1 text-fg hover:bg-surface" title="Load case" @click="loadInput.click()">
+        <Icon name="upload" :size="14" class="sm:hidden" />
+        <span class="hidden sm:inline">Load case</span>
       </button>
       <input ref="loadInput" type="file" accept=".json,.gz" class="hidden" @change="onLoad" />
       <button

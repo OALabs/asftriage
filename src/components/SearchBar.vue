@@ -36,14 +36,14 @@ function onEnter(e) {
 </script>
 
 <template>
-  <div class="flex items-center gap-2 border-t border-border bg-surface px-3 py-1.5 text-xs text-fg">
+  <div class="flex flex-wrap items-center gap-2 border-t border-border bg-surface px-3 py-1.5 text-xs text-fg sm:flex-nowrap">
     <Icon name="search" :size="14" class="text-muted" />
-    <div class="relative">
+    <div class="relative w-full sm:w-auto">
       <input
         ref="inputEl"
         v-model="search.query"
         placeholder="Search… (Enter / Shift+Enter to navigate)"
-        class="w-72 rounded border border-border bg-bg py-1 pl-2 pr-7 text-fg outline-none"
+        class="w-full rounded border border-border bg-bg py-1 pl-2 pr-7 text-fg outline-none sm:w-72"
         @keydown.enter.prevent="onEnter"
         @keydown.escape="clearSearch"
       />

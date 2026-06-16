@@ -74,13 +74,13 @@ const html = computed(() => {
   <div>
     <pre
       v-if="hasQuery"
-      class="overflow-hidden whitespace-pre-wrap break-words text-[13px] leading-relaxed"
+      class="overflow-x-auto whitespace-pre-wrap break-words text-[13px] leading-relaxed sm:overflow-hidden"
       :class="mono ? 'font-mono' : 'font-sans'"
       v-html="html"
     />
     <pre
       v-else
-      class="overflow-hidden whitespace-pre-wrap break-words text-[13px] leading-relaxed"
+      class="overflow-x-auto whitespace-pre-wrap break-words text-[13px] leading-relaxed sm:overflow-hidden"
       :class="mono ? 'font-mono' : 'font-sans'"
       >{{ shown }}</pre
     >

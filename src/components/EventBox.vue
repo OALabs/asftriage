@@ -124,8 +124,9 @@ function removeFlag() {
     <div v-if="flag" class="mb-1 h-[3px] w-full rounded" :style="{ background: flag.color }" />
 
     <div class="flex">
-      <!-- left flag gutter / note margin (always present, ruled like notepaper) -->
-      <div class="w-24 shrink-0 px-1.5 pt-2 text-left text-[11px] leading-snug text-muted">
+      <!-- left flag gutter / note margin (desktop only; on mobile the flag/note
+           render as a line above the card — see below — to reclaim width) -->
+      <div class="hidden w-24 shrink-0 px-1.5 pt-2 text-left text-[11px] leading-snug text-muted sm:block">
         <button v-if="flag" :title="flag.note || 'Edit flag'" class="mr-1 align-top" @click="openEditor">
           <Icon name="triangle" :size="13" :style="{ color: flag.color }" />
         </button>
@@ -138,11 +139,18 @@ function removeFlag() {
       </div>
 
       <!-- content column: prompts offset left (double margin gap), others centered -->
-      <div class="min-w-0 flex-1 pl-6">
-        <div :class="isPrompt ? 'mr-auto w-[92%] max-w-2xl pl-6' : nested ? 'w-full' : 'mx-auto w-full max-w-3xl'">
+      <div class="min-w-0 flex-1 pl-0 sm:pl-6">
+        <div :class="isPrompt ? 'mr-auto w-full pl-0 sm:w-[92%] sm:max-w-2xl sm:pl-6' : nested ? 'w-full' : 'mx-auto w-full max-w-3xl'">
+          <!-- mobile-only: flag marker + note as a line above the card (the gutter is hidden on mobile) -->
+          <div v-if="flag" class="mb-1 flex items-start gap-1 text-[11px] leading-snug text-muted sm:hidden">
+            <button :title="flag.note || 'Edit flag'" class="shrink-0" @click="openEditor">
+              <Icon name="triangle" :size="13" :style="{ color: flag.color }" />
+            </button>
+            <span v-if="flag.note" class="whitespace-pre-wrap break-words" :title="flag.note">{{ flag.note }}</span>
+          </div>
           <div class="cf-card rounded border border-border bg-surface" :style="e.isError ? { borderColor: errColor } : {}">
             <!-- header -->
-            <div class="flex items-center gap-2 px-3 py-1.5 text-xs">
+            <div class="flex flex-wrap items-center gap-2 px-3 py-1.5 text-xs sm:flex-nowrap">
               <button class="text-muted hover:text-fg" @click="ui.toggleBox(e)">
                 <Icon name="chevron" :size="16" :class="collapsed ? '' : 'rotate-90'" class="transition-transform" />
               </button>
@@ -176,7 +184,7 @@ function removeFlag() {
             </div>
 
             <!-- body -->
-            <div v-if="!collapsed" class="cf-card-body border-t border-border px-3 py-2">
+            <div v-if="!collapsed" class="cf-card-body border-t border-border px-2 py-2 sm:px-3">
               <template v-if="isTool">
                 <div class="mb-1 text-[11px] uppercase tracking-wide text-muted">Input</div>
                 <RichText :text="tActive && tText != null ? tText : e.toolInputText" :event-id="e.id" mono :max-chars="4000" />
@@ -191,7 +199,7 @@ function removeFlag() {
                   </button>
                   <span v-else class="mt-2 block text-[11px] text-muted">No sub-agent transcript inlined in this log.</span>
 
-                  <div v-if="threadOpen && e.thread && ui.showSidechain" class="mt-2 border-l-2 border-border pl-2">
+                  <div v-if="threadOpen && e.thread && ui.showSidechain" class="mt-2 border-l-2 border-border pl-1 sm:pl-2">
                     <EventBox v-for="se in e.thread" :key="se.id" :event="se" nested />
                   </div>
                 </template>
