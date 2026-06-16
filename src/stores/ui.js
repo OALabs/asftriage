@@ -1,0 +1,136 @@
+import { defineStore } from 'pinia'
+import { ref, reactive, computed } from 'vue'
+import { EVENT_TYPES, DEFAULT_GAP_THRESHOLD_MIN } from '../lib/constants.js'
+import { defaultFilters, literalFilter } from '../lib/redactors.js'
+
+// Global + per-session view state.
+export const useUiStore = defineStore('ui', () => {
+  // Global toggles
+  const redactionOn = ref(false)
+
+  // Configurable redaction filter set. Seeded from the built-in defaults; the
+  // analyst can enable/disable, add and remove filters via the settings dialog.
+  const redactionFilters = ref(defaultFilters())
+  const activeRedactionFilters = computed(() => redactionFilters.value.filter((f) => f.enabled !== false))
+
+  function setFilterEnabled(id, value) {
+    const f = redactionFilters.value.find((x) => x.id === id)
+    if (f) f.enabled = value
+  }
+
+  function addRedactionFilter(filter) {
+    const id = crypto.randomUUID()
+    redactionFilters.value.push({ enabled: true, builtin: false, ...filter, id })
+    return id
+  }
+
+  function removeRedactionFilter(id) {
+    redactionFilters.value = redactionFilters.value.filter((f) => f.id !== id)
+  }
+
+  function resetRedactionFilters() {
+    redactionFilters.value = defaultFilters()
+  }
+
+  // Redact an exact text selection: add it as a literal filter and turn redaction
+  // on so the effect is immediately visible.
+  function redactSelection(text) {
+    if (!text) return
+    const id = crypto.randomUUID()
+    redactionFilters.value.push(literalFilter(text, id))
+    redactionOn.value = true
+    return id
+  }
+  const timezone = ref('UTC')
+  // System events are shown by default; collapsing hides them (mirrors typeCollapsed).
+  const systemCollapsed = ref(false)
+  const showSidechain = ref(true)
+  const gapThresholdMin = ref(DEFAULT_GAP_THRESHOLD_MIN)
+  const theme = ref('dark') // 'dark' | 'light'
+
+  // Collapse-all per type (global default applied to every box of that type).
+  const typeCollapsed = reactive({
+    [EVENT_TYPES.PROMPT]: false,
+    [EVENT_TYPES.RESPONSE]: false,
+    [EVENT_TYPES.THINKING]: false,
+    [EVENT_TYPES.TOOL]: false,
+  })
+
+  // Per-box explicit overrides: eventId -> boolean (collapsed). Takes precedence
+  // over the type-level default.
+  const boxOverrides = reactive({})
+
+  function isCollapsed(event) {
+    if (event.id in boxOverrides) return boxOverrides[event.id]
+    return !!typeCollapsed[event.type]
+  }
+
+  function toggleBox(event) {
+    const current = isCollapsed(event)
+    boxOverrides[event.id] = !current
+  }
+
+  function collapseAllType(type, value) {
+    typeCollapsed[type] = value
+    // A collapse-all action resets individual box overrides so the global
+    // setting visibly takes effect everywhere.
+    for (const id of Object.keys(boxOverrides)) delete boxOverrides[id]
+  }
+
+  function snapshot() {
+    return {
+      redactionOn: redactionOn.value,
+      redactionFilters: redactionFilters.value.map((f) => ({ ...f })),
+      timezone: timezone.value,
+      systemCollapsed: systemCollapsed.value,
+      showSidechain: showSidechain.value,
+      gapThresholdMin: gapThresholdMin.value,
+      theme: theme.value,
+      typeCollapsed: { ...typeCollapsed },
+      boxOverrides: { ...boxOverrides },
+    }
+  }
+
+  function restore(s) {
+    if (!s) return
+    redactionOn.value = !!s.redactionOn
+    // A saved filter set is restored verbatim — including an intentionally empty
+    // one. Only fall back to the built-ins when the field is genuinely absent.
+    redactionFilters.value = Array.isArray(s.redactionFilters)
+      ? s.redactionFilters.map((f) => ({ ...f }))
+      : defaultFilters()
+    timezone.value = s.timezone || 'UTC'
+    systemCollapsed.value = !!s.systemCollapsed
+    showSidechain.value = s.showSidechain !== false
+    // 0 is a valid threshold (disables gap dividers), so guard on type, not falsiness.
+    gapThresholdMin.value =
+      typeof s.gapThresholdMin === 'number' ? s.gapThresholdMin : DEFAULT_GAP_THRESHOLD_MIN
+    theme.value = s.theme || 'dark'
+    Object.assign(typeCollapsed, s.typeCollapsed || {})
+    Object.keys(boxOverrides).forEach((k) => delete boxOverrides[k])
+    Object.assign(boxOverrides, s.boxOverrides || {})
+  }
+
+  return {
+    redactionOn,
+    redactionFilters,
+    activeRedactionFilters,
+    setFilterEnabled,
+    addRedactionFilter,
+    removeRedactionFilter,
+    resetRedactionFilters,
+    redactSelection,
+    timezone,
+    systemCollapsed,
+    showSidechain,
+    gapThresholdMin,
+    theme,
+    typeCollapsed,
+    boxOverrides,
+    isCollapsed,
+    toggleBox,
+    collapseAllType,
+    snapshot,
+    restore,
+  }
+})

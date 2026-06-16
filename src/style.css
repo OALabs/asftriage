@@ -1,0 +1,95 @@
+@import 'tailwindcss';
+
+/* IDA Pro-inspired palettes. Semantic surface/text tokens are driven by CSS
+   variables so the theme can be swapped at runtime by toggling a class. */
+:root,
+.theme-dark {
+  --bg: #1b1b1b; /* IDA dark disassembly background */
+  --surface: #232323;
+  --surface2: #2d2d30;
+  --border: #3c3c3c;
+  --fg: #d4d4d4;
+  --muted: #8a8a8a;
+  --accent: #264f78; /* selection blue */
+  --accent-fg: #4ec9b0;
+  color-scheme: dark;
+}
+.theme-light {
+  --bg: #ffffff; /* IDA classic disassembly background */
+  --surface: #f3f3f0;
+  --surface2: #e4e4df;
+  --border: #c4c4bd;
+  --fg: #1a1a1a;
+  --muted: #6a6a64;
+  --accent: #cfe0f4;
+  --accent-fg: #007f7f;
+  color-scheme: light;
+}
+
+@theme {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface2: var(--surface2);
+  --color-border: var(--border);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accentfg: var(--accent-fg);
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+/* Thin scrollbars (the minimap is the primary timeline nav). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+*::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+
+/* Geometrically center icon-only buttons. An inline SVG sits on the text baseline,
+   leaving the glyph visibly low; flex centering puts it at the true center. Scoped
+   to buttons whose only child is the icon, so icon+text buttons keep their own
+   layout. */
+button:has(> svg:only-child) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Native <select> arrows sit pinned to the right edge and ignore padding-right,
+   so we drop the native chevron and draw our own with a controlled gap. */
+.cf-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a8a8a' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  padding-right: 1.75rem;
+}
+
+mark.cf-hit {
+  background: #d8b400;
+  color: #000;
+  border-radius: 2px;
+}
+mark.cf-hit-active {
+  background: #e8741a;
+  color: #000;
+}

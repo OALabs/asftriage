@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+
+# Local agent/editor state and sample logs (never committed)
+.claude/
+data/
