@@ -60,11 +60,12 @@ watch(
         <SessionPicker v-if="ws.mode === 'picker'" />
         <SuperTimeline v-else-if="ws.mode === 'super'" />
         <Workspace v-else />
+        <!-- scoped to the content region: starts below the toolbar, stops above the SearchBar -->
+        <FlagNavPanel v-if="showFlags" @close="showFlags = false" />
       </div>
 
       <SearchBar v-if="ws.mode === 'workspace' || ws.mode === 'super'" />
 
-      <FlagNavPanel v-if="showFlags" @close="showFlags = false" />
       <GlobalActivityTimeline v-if="showActivity" modal @close="showActivity = false" />
       <RedactionSettingsModal v-if="showRedaction" @close="showRedaction = false" />
     </template>
