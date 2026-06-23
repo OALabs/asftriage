@@ -49,6 +49,17 @@ export const useFlagStore = defineStore('flags', () => {
     flags.value = flags.value.filter((f) => f.eventId !== eventId)
   }
 
+  // Re-point flags whose event id changed underneath them. Used when a merge
+  // dissolves an orphan synthetic Agent event into a real parent (de-orphan): the
+  // flag/note the analyst put on the orphan must follow to the real parent rather
+  // than dangle. `map` is oldEventId -> newEventId.
+  function remapEventIds(map) {
+    for (const f of flags.value) {
+      const next = map.get(f.eventId)
+      if (next) f.eventId = next
+    }
+  }
+
   function clear() {
     flags.value = []
   }
@@ -61,5 +72,5 @@ export const useFlagStore = defineStore('flags', () => {
     flags.value = (list || []).map((f) => ({ ...f }))
   }
 
-  return { flags, lastColor, setLastColor, byEvent, bySession, getFlag, addOrUpdate, remove, clear, snapshot, restore }
+  return { flags, lastColor, setLastColor, byEvent, bySession, getFlag, addOrUpdate, remove, remapEventIds, clear, snapshot, restore }
 })

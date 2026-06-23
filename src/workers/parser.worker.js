@@ -199,14 +199,19 @@ async function parseFiles(files) {
     } else {
       result = normalizeTranscriptSession(sessionId, entry.records)
     }
-    // Skip buckets that are truly empty (no records AND no events). A bucket
-    // can produce 0 events but still have records — e.g. a session whose only
-    // entries are file-history-snapshot fragments lifted into __unknown__ in
-    // older builds — and a forensic tool prefers to surface that over hiding
-    // it. With normalizeTranscriptSession now synthesizing orphan Agent events
-    // from sidechain-only buckets, the events.length check is rarely the
-    // discriminator anyway.
-    if (!result.events.length && !result.meta.recordCount) continue
+    // Skip buckets that produced no events AND carry nothing mergeable. Every real
+    // session emits at least one event: prompts/responses/tools, SYSTEM events for
+    // v2.x record types (file-history-snapshot, permission-mode, …), or synthesized
+    // orphan Agent events for sidechain-only buckets. A bucket with records but ZERO
+    // events therefore contains no recognizable transcript content — a non-transcript
+    // .jsonl that happened to carry a sessionId-shaped field (MCP debug logs, cache
+    // dumps), which a whole-folder drop sweeps in. Listing those as openable, empty
+    // sessions floods the picker with junk, so drop them.
+    //   The `unpairedResults` guard is the one exception: a (pathological) bucket of
+    // only tool_result records emits no events but stashes results whose tool_use
+    // lives in another file; keep it so a later merge can still pair them rather than
+    // silently discard mergeable forensic data.
+    if (!result.events.length && !result.meta.unpairedResults) continue
     result.meta.parseErrors = 0
     self.postMessage({ type: 'session', sessionId, meta: result.meta, events: result.events })
     sessionCount++
@@ -217,10 +222,24 @@ async function parseFiles(files) {
 
 function bucket(sessions, obj, kind) {
   const sessionId = obj.sessionId || '__unknown__'
-  if (!sessions.has(sessionId)) sessions.set(sessionId, { kind, records: [] })
+  if (!sessions.has(sessionId)) sessions.set(sessionId, { kind, records: [], seen: new Set() })
   const entry = sessions.get(sessionId)
   // history records mixed with transcript records: prefer transcript kind.
   if (kind === 'transcript') entry.kind = 'transcript'
+  // Within-run record dedup, keep-first. A whole-project / multi-file drop can
+  // include overlapping resumed transcripts (the same uuid-bearing records in
+  // two files); without this they'd double in the timeline. Keep-first preserves
+  // file order so the surviving records' positional ids stay stable. Records
+  // without a uuid (v2.x system records: permission-mode / file-history-snapshot,
+  // and history.jsonl rows) can't be keyed this way and are always kept — the
+  // event-level merge engine handles their cross-run dedup by content.
+  if (obj.uuid) {
+    // Defensive: a sessionId touched by bucketCodex first won't have a `seen`
+    // set (pathological cross-kind id collision, but the worker doesn't prevent it).
+    const seen = entry.seen || (entry.seen = new Set())
+    if (seen.has(obj.uuid)) return
+    seen.add(obj.uuid)
+  }
   entry.records.push(obj)
 }
 

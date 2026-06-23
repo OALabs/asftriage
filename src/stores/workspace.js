@@ -4,6 +4,8 @@ import { useEventsStore } from './events.js'
 import { useUiStore } from './ui.js'
 import { useFlagStore } from './flags.js'
 import { useTranslationStore } from './translation.js'
+import { useSearchStore } from './search.js'
+import { mergeSession } from '../lib/merge.js'
 
 // Owns ingest, the session registry, and the tab layout.
 export const useWorkspaceStore = defineStore('workspace', () => {
@@ -37,44 +39,58 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   // The supertimeline only makes sense when there's more than one session to stitch together.
   const hasMultipleSessions = computed(() => sessionList.value.length > 1)
 
-  let worker = null
-
   function ingestFiles(files) {
     if (!files || !files.length) return
+    // One parse at a time: IngestOverlay is modal, so a second concurrent parse has
+    // no second progress bar to report into. This is a product decision — the worker
+    // lifecycle below is self-correct even without it, so it is not the safety net.
+    if (ingesting.value) return
     ingesting.value = true
     parseErrors.value = 0
     progress.value = { fileName: '', loaded: 0, total: 0 }
 
-    worker = new Worker(new URL('../workers/parser.worker.js', import.meta.url), {
+    // Each ingest OWNS its worker through this local handle and the `finish` closure.
+    // Termination always targets the worker that emitted the event — never a shared
+    // module slot — so overlapping ingests can never tear down each other's worker
+    // (the root cause of the prior silent-session-drop). `finish` also guarantees the
+    // worker is terminated on the error path, which previously leaked it.
+    const w = new Worker(new URL('../workers/parser.worker.js', import.meta.url), {
       type: 'module',
     })
-    worker.onmessage = (e) => handleWorkerMessage(e.data)
-    worker.onerror = (err) => {
-      console.error('parser worker error', err)
+    const finish = () => {
       ingesting.value = false
+      w.terminate()
     }
-    worker.postMessage({ type: 'parse', files: Array.from(files) })
+    w.onmessage = (e) => handleWorkerMessage(e.data, finish)
+    w.onerror = (err) => {
+      console.error('parser worker error', err)
+      finish()
+    }
+    w.postMessage({ type: 'parse', files: Array.from(files) })
   }
 
-  function handleWorkerMessage(msg) {
+  function handleWorkerMessage(msg, finish) {
     switch (msg.type) {
       case 'progress':
         progress.value = { fileName: msg.fileName, loaded: msg.loaded, total: msg.total }
         break
       case 'session':
-        registerSession(msg.meta, msg.events)
+        integrateSession(msg.meta, msg.events)
         break
       case 'done':
         parseErrors.value = msg.parseErrors
-        ingesting.value = false
-        if (worker) {
-          worker.terminate()
-          worker = null
+        finish()
+        // Adding logs can extend or re-correlate the events behind an active
+        // search; re-run it so results and the match count track the merged
+        // timeline. No-op on the initial ingest (empty query).
+        {
+          const search = useSearchStore()
+          if (search.query) search.run()
         }
         break
       case 'error':
         console.error('parse error:', msg.message)
-        ingesting.value = false
+        finish()
         break
     }
   }
@@ -82,6 +98,37 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   function registerSession(meta, events) {
     sessions.value[meta.sessionId] = meta
     eventsStore.setEvents(meta.sessionId, markRaw(events))
+  }
+
+  // Integrate one parsed session into the workspace. New sessionId → register it;
+  // already-present sessionId → merge the incoming logs into it (dedup overlaps,
+  // attach newly-arrived sub-agent transcripts to their parents, de-orphan, etc.)
+  // WITHOUT resetting anything — flags, open tabs, translations, expansion and
+  // view state all survive because they key on event ids the merge preserves.
+  // This one path serves both the initial ingest (every session is new) and the
+  // "add more logs later" flow (some sessions already exist).
+  function integrateSession(meta, events) {
+    const sid = meta.sessionId
+    const existing = sessions.value[sid]
+    if (!existing) {
+      registerSession(meta, events)
+      return
+    }
+    const merged = mergeSession({ meta: existing, events: eventsStore.getEvents(sid) }, { meta, events })
+    // Replace BOTH the meta object (new identity makes the activity-heatmap's
+    // `lanes` watch refire) and the events array (the per-session reactive
+    // property drives the open timeline / minimap / supertimeline recompute).
+    sessions.value[sid] = merged.meta
+    eventsStore.setEvents(sid, markRaw(merged.events))
+    // De-orphan id migration: when an orphan synthetic Agent event dissolves into a
+    // real parent, carry the analyst's flags / collapse overrides / thread expansion
+    // / translations from the old id onto the new parent so no work dangles. Empty
+    // for the common (non-de-orphan) merge.
+    if (merged.idRemap && merged.idRemap.size) {
+      useFlagStore().remapEventIds(merged.idRemap)
+      useUiStore().remapEventIds(merged.idRemap)
+      useTranslationStore().remapEventIds(merged.idRemap)
+    }
   }
 
   function openSession(sessionId) {

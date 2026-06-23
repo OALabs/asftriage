@@ -7,6 +7,7 @@ import { formatTsShort } from '../lib/time.js'
 import { useUiStore } from '../stores/ui.js'
 import { unattachedTotal, unattachedTooltip, unattachedLabel } from '../lib/unattached.js'
 import GlobalActivityTimeline from './GlobalActivityTimeline.vue'
+import AddLogsCard from './AddLogsCard.vue'
 import Icon from './Icon.vue'
 
 const ws = useWorkspaceStore()
@@ -84,6 +85,8 @@ function agentCount(s) {
     </div>
 
     <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <!-- Pinned upload card: drop/pick more logs to merge into the current case. -->
+      <AddLogsCard />
       <div
         v-for="s in sessions"
         :key="s.sessionId"

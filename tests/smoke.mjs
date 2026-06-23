@@ -16,6 +16,7 @@ import {
   TRANSCRIPT_SESSION_RE,
   basename,
 } from '../src/lib/fileMatch.js'
+import { mergeSession } from '../src/lib/merge.js'
 
 let failures = 0
 function check(cond, msg) {
@@ -260,6 +261,23 @@ const att = sys.find((e) => e.subtype === 'attachment')
 check(att.text.includes('ToolX') && att.text.includes('ToolY'), 'attachment text summarizes deferred_tools_delta payload')
 const future = sys.find((e) => e.subtype === 'some-future-thing')
 check(future.text.includes('forensically important'), 'catch-all carries the unknown-type payload verbatim')
+
+console.log('Zero-event discriminator (worker skip invariant)')
+// The worker drops buckets that emit 0 events AND carry no unpairedResults, to keep
+// non-transcript junk (MCP/cache .jsonl) out of the picker. Pin the invariant the
+// skip relies on: typeless junk → 0 events; any real record type → >= 1 event.
+const junkOnly = normalizeTranscriptSession('SJ', [
+  { uuid: 'j1', sessionId: 'SJ', foo: 'bar', timestamp: '2026-01-01T00:00:00Z' }, // no `type` field
+  { uuid: 'j2', sessionId: 'SJ', level: 'debug', msg: 'mcp log line' },
+])
+check(junkOnly.events.length === 0, 'typeless records (MCP/cache junk) emit zero events → skippable')
+check(junkOnly.meta.unpairedResults === undefined, 'typeless junk carries no unpairedResults → safe to drop')
+// Counter-case: a session whose ONLY record is a file-history-snapshot still emits a
+// SYSTEM event, so it is never a zero-event bucket and is never wrongly skipped.
+const fhsOnly = normalizeTranscriptSession('SF', [
+  { type: 'file-history-snapshot', sessionId: 'SF', messageId: 'm1', snapshot: { trackedFileBackups: { 'a.txt': 1 } } },
+])
+check(fhsOnly.events.length >= 1, 'file-history-snapshot-only session emits a SYSTEM event (never wrongly skipped)')
 
 console.log('Attachment.type real-data shape coverage')
 // One fixture per real-data shape. Each must produce a meaningful one-line
@@ -663,6 +681,232 @@ check(basename({ name: 'subagents/agent-abc.jsonl' }) === 'agent-abc.jsonl', 'ba
 check(basename({ name: 'subagents\\agent-abc.jsonl' }) === 'agent-abc.jsonl', 'basename strips Windows path prefix')
 check(basename({ webkitRelativePath: 'proj/subagents/agent-abc.meta.json', name: 'agent-abc.meta.json' }) === 'agent-abc.meta.json', 'basename prefers webkitRelativePath')
 check(AGENT_JSONL_RE.test(basename({ name: 'subagents/agent-x.jsonl' })), 'path-prefixed agent jsonl matches AGENT_JSONL_RE through basename')
+
+// ---------------------------------------------------------------------------
+// Merge engine — adding more logs to an already-loaded session (src/lib/merge.js)
+// ---------------------------------------------------------------------------
+console.log('Merge: decompose → compose roundtrip is structure-preserving')
+// The merge core re-runs composeTranscript over a decomposed session. Merging an
+// empty incoming must reproduce the session byte-for-byte in structure.
+const rt = mergeSession(v2, { meta: { ...v2.meta }, events: [] })
+check(rt.events.length === v2.events.length, 'roundtrip preserves event count')
+const rtAgent = rt.events.find((e) => e.toolUseId === 'tu_v2')
+check(rtAgent && rtAgent.threadChildCount === 2, 'roundtrip preserves thread structure (decompose→compose via the public path)')
+
+// Fixtures: a parent Agent call in a main transcript, and a matching sidecar.
+const agentMain = (sid, tuid, prompt, atype = 'solver') => ({
+  type: 'assistant', uuid: `m_${tuid}`, timestamp: '2026-01-01T00:00:01Z', sessionId: sid,
+  message: { role: 'assistant', model: 'm', content: [{ type: 'tool_use', id: tuid, name: 'Agent', input: { subagent_type: atype, prompt } }] },
+})
+const sidecar = (sid, aid, tuid, prompt, reply) => {
+  const meta = { toolUseId: tuid, agentType: 'solver' }
+  return [
+    { type: 'user', uuid: `${aid}_u`, parentUuid: null, isSidechain: true, agentId: aid, timestamp: '2026-01-01T00:00:02Z', sessionId: sid, __asfMeta: meta, message: { role: 'user', content: prompt } },
+    { type: 'assistant', uuid: `${aid}_a`, parentUuid: `${aid}_u`, isSidechain: true, agentId: aid, timestamp: '2026-01-01T00:00:03Z', sessionId: sid, __asfMeta: meta, message: { role: 'assistant', model: 'm', content: [{ type: 'text', text: reply }] } },
+  ]
+}
+
+console.log('Merge: NEW sub-agent sidecar attaches to an existing childless parent')
+const ex1 = normalizeTranscriptSession('M1', [agentMain('M1', 'tu1', 'solve forensics')])
+check(ex1.meta.unattachedAgents === 1, 'precondition: parent loaded, sidecar missing (unattachedAgents=1)')
+const parentId1 = ex1.events.find((e) => e.toolUseId === 'tu1').id
+const in1 = normalizeTranscriptSession('M1', sidecar('M1', 'aid1', 'tu1', 'solve forensics', 'done'))
+check(in1.meta.mainFileMissing === true, 'precondition: incoming is sidecar-only (orphan in isolation)')
+const m1 = mergeSession(ex1, in1)
+const p1 = m1.events.find((e) => e.id === parentId1)
+check(!!p1, 'existing parent event id preserved across merge (flags survive)')
+check(p1.threadChildCount === 2, 'sub-agent transcript attached to the existing parent (2 children)')
+check(m1.meta.unattachedAgents === 0 && m1.meta.unattachedThreads === 0, 'diagnostics cleared after attach')
+check(!m1.events.some((e) => e.isOrphan), 'no orphan synthesized once attached to real parent')
+check(new Set(m1.events.map((e) => e.id)).size === m1.events.length, 'merged event ids are unique')
+
+console.log('Merge: DUPLICATE sub-agent sidecar is idempotent')
+const m1b = mergeSession(m1, in1)
+check(m1b.events.length === m1.events.length, 'duplicate sidecar re-add adds no events')
+check(m1b.events.find((e) => e.id === parentId1).threadChildCount === 2, 'no duplicate children on re-add')
+
+console.log('Merge: ORPHAN sidecar, then DUPLICATE orphan')
+const ex3 = normalizeTranscriptSession('M3', sidecar('M3', 'aid3', 'tuX', 'p', 'r'))
+check(ex3.meta.mainFileMissing === true && ex3.events.some((e) => e.isOrphan), 'precondition: orphan-only session')
+const orphanId3 = ex3.events.find((e) => e.isOrphan).id
+const in3 = normalizeTranscriptSession('M3', sidecar('M3', 'aid3', 'tuX', 'p', 'r'))
+const m3 = mergeSession(ex3, in3)
+check(m3.events.filter((e) => e.isOrphan).length === 1, 'duplicate orphan deduped (still one orphan)')
+check(m3.events.find((e) => e.isOrphan).id === orphanId3, 'orphan synthetic id stable across merge (flags survive)')
+check(m3.meta.mainFileMissing === true, 'still sidecar-only after duplicate orphan merge')
+check(new Set(m3.events.map((e) => e.id)).size === m3.events.length, 'orphan-merge ids unique')
+
+console.log('Merge: DE-ORPHAN — add the main transcript for an existing orphan')
+const ex4 = normalizeTranscriptSession('M4', sidecar('M4', 'aid4', 'tu4', 'solve', 'answer'))
+const childIds4 = ex4.events.filter((e) => e.parentEventId).map((e) => e.id)
+check(ex4.events.some((e) => e.isOrphan), 'precondition: orphan present')
+const in4 = normalizeTranscriptSession('M4', [agentMain('M4', 'tu4', 'solve')])
+const m4 = mergeSession(ex4, in4)
+check(!m4.events.some((e) => e.isOrphan), 'orphan dissolved once the real parent is added')
+const realParent4 = m4.events.find((e) => e.toolUseId === 'tu4' && !e.isOrphan)
+check(!!realParent4 && realParent4.threadChildCount === 2, 'children rebound to the real parent')
+check(m4.meta.unattachedAgents === 0 && m4.meta.unattachedThreads === 0, 'de-orphan clears diagnostics')
+check(m4.meta.mainFileMissing === false, 'mainFileMissing cleared after main transcript added')
+const childSet4 = new Set(m4.events.filter((e) => e.parentEventId).map((e) => e.id))
+check(childIds4.every((id) => childSet4.has(id)), 'orphan children keep their ids after de-orphan (flags preserved)')
+
+console.log('Merge: RESUMED sub-agent transcript gains its new tail')
+const exR = normalizeTranscriptSession('M7', [agentMain('M7', 'tu7', 'go'), ...sidecar('M7', 'aid7', 'tu7', 'go', 'partial')])
+const parentId7 = exR.events.find((e) => e.toolUseId === 'tu7').id
+check(exR.events.find((e) => e.id === parentId7).threadChildCount === 2, 'precondition: parent has 2 children initially')
+// A fuller sidecar for the same agentId (one extra assistant turn), dropped alone.
+const extended7 = [
+  { type: 'user', uuid: 'aid7_u', parentUuid: null, isSidechain: true, agentId: 'aid7', timestamp: '2026-01-01T00:00:02Z', sessionId: 'M7', __asfMeta: { toolUseId: 'tu7', agentType: 'solver' }, message: { role: 'user', content: 'go' } },
+  { type: 'assistant', uuid: 'aid7_a', parentUuid: 'aid7_u', isSidechain: true, agentId: 'aid7', timestamp: '2026-01-01T00:00:03Z', sessionId: 'M7', __asfMeta: { toolUseId: 'tu7', agentType: 'solver' }, message: { role: 'assistant', model: 'm', content: [{ type: 'text', text: 'partial' }] } },
+  { type: 'assistant', uuid: 'aid7_a2', parentUuid: 'aid7_a', isSidechain: true, agentId: 'aid7', timestamp: '2026-01-01T00:00:04Z', sessionId: 'M7', __asfMeta: { toolUseId: 'tu7', agentType: 'solver' }, message: { role: 'assistant', model: 'm', content: [{ type: 'text', text: 'final answer' }] } },
+]
+const mR = mergeSession(exR, normalizeTranscriptSession('M7', extended7))
+const p7 = mR.events.find((e) => e.id === parentId7)
+check(p7.threadChildCount === 3, 'resumed sidecar: parent gains the new child (2 → 3)')
+check(mR.events.filter((e) => e.parentEventId === parentId7 && e.text === 'final answer').length === 1, 'new sub-agent turn present exactly once')
+check(!mR.events.some((e) => e.isOrphan), 'resumed sidecar correlates to existing parent (no orphan left over)')
+check(new Set(mR.events.map((e) => e.id)).size === mR.events.length, 'resumed-sidecar merge ids unique')
+
+console.log('Merge: DUPLICATE / RESUMED main transcript')
+const base6 = [
+  { type: 'user', uuid: 'r1', timestamp: '2026-01-01T00:00:00Z', sessionId: 'M6', message: { role: 'user', content: 'first' } },
+  { type: 'assistant', uuid: 'r2', timestamp: '2026-01-01T00:00:01Z', sessionId: 'M6', message: { role: 'assistant', model: 'm', content: [{ type: 'text', text: 'reply one' }] } },
+]
+const ex6 = normalizeTranscriptSession('M6', base6.map((r) => ({ ...r })))
+const promptId6 = ex6.events.find((e) => e.type === 'prompt').id
+const resume6 = [...base6.map((r) => ({ ...r })), { type: 'user', uuid: 'r3', timestamp: '2026-01-01T00:00:02Z', sessionId: 'M6', message: { role: 'user', content: 'second' } }]
+const in6 = normalizeTranscriptSession('M6', resume6)
+const m6 = mergeSession(ex6, in6)
+check(m6.events.some((e) => e.id === promptId6), 'resume: existing event id preserved')
+check(m6.events.filter((e) => e.type === 'prompt').length === 2, 'resume: overlap deduped, new tail added (2 prompts not 3)')
+check(m6.events.some((e) => e.text === 'second'), 'resume: the new prompt is present')
+check(new Set(m6.events.map((e) => e.id)).size === m6.events.length, 'resume: merged ids unique')
+
+console.log('Merge: codex rollout resume (flat append-merge by content)')
+const cxBase = [
+  { type: 'session_meta', timestamp: '2026-01-01T00:00:00Z', payload: { id: 'cm', cwd: '/r', cli_version: '1', model_provider: 'openai' } },
+  { type: 'event_msg', timestamp: '2026-01-01T00:00:01Z', payload: { type: 'user_message', message: 'turn one' } },
+]
+const cxEx = normalizeCodexSession('cm', cxBase.map((r) => ({ ...r })))
+const cxResume = [...cxBase.map((r) => ({ ...r })), { type: 'event_msg', timestamp: '2026-01-01T00:00:05Z', payload: { type: 'user_message', message: 'turn two' } }]
+const cxIn = normalizeCodexSession('cm', cxResume)
+const m8 = mergeSession(cxEx, cxIn)
+check(m8.events.filter((e) => e.type === 'prompt').length === 2, 'codex resume: new prompt appended, overlap deduped')
+check(m8.events.filter((e) => e.text === 'turn one').length === 1, 'codex resume: original prompt not duplicated')
+
+console.log('Merge: history re-sorted by ts after merge')
+const h9ex = normalizeHistorySession('H9', [{ display: 'later', timestamp: 2000, project: '/p' }])
+const h9in = normalizeHistorySession('H9', [{ display: 'earlier', timestamp: 1000, project: '/p' }])
+const m9 = mergeSession(h9ex, h9in)
+check(m9.events.length === 2, 'history merge: both prompts present')
+check(m9.events[0].text === 'earlier' && m9.events[1].text === 'later', 'history merge: re-sorted by ts ascending')
+
+console.log('Merge: P1 distinct uuid-less system records survive a merge (no self-collapse)')
+// permission-mode records carry no uuid and no timestamp, so two distinct ones
+// share a content key. A merge must NOT collapse the existing session's own pair.
+const sysRecs = [
+  { type: 'user', uuid: 'su1', timestamp: '2026-01-01T00:00:00Z', sessionId: 'P1', message: { role: 'user', content: 'hi' } },
+  { type: 'permission-mode', sessionId: 'P1', permissionMode: 'acceptEdits' },
+  { type: 'permission-mode', sessionId: 'P1', permissionMode: 'acceptEdits' },
+]
+const exP1 = normalizeTranscriptSession('P1', sysRecs)
+check(exP1.events.filter((e) => e.subtype === 'permission-mode').length === 2, 'precondition: two distinct permission-mode events')
+const mP1 = mergeSession(exP1, normalizeTranscriptSession('P1', sidecar('P1', 'aidP1', 'tuP1', 'p', 'r')))
+check(mP1.events.filter((e) => e.subtype === 'permission-mode').length === 2, 'both permission-mode events preserved across merge')
+
+console.log('Merge: P2 codex startTs (session_meta) preserved across merge')
+const cxs = [
+  { type: 'session_meta', timestamp: '2026-01-01T00:01:00Z', payload: { id: 'P2c', cwd: '/r', cli_version: '1', model_provider: 'openai', timestamp: '2026-01-01T00:00:00Z' } },
+  { type: 'event_msg', timestamp: '2026-01-01T00:01:00Z', payload: { type: 'user_message', message: 'first' } },
+]
+const exP2 = normalizeCodexSession('P2c', cxs.map((r) => ({ ...r })))
+const start0 = exP2.meta.startTs
+check(start0 === Date.parse('2026-01-01T00:00:00Z'), 'precondition: startTs lowered to session_meta payload.timestamp')
+const inP2 = normalizeCodexSession('P2c', [...cxs.map((r) => ({ ...r })), { type: 'event_msg', timestamp: '2026-01-01T00:05:00Z', payload: { type: 'user_message', message: 'second' } }])
+const mP2 = mergeSession(exP2, inP2)
+check(mP2.meta.startTs === start0, 'codex startTs not clobbered to the first event ts after merge')
+
+console.log('Merge: P3 mainFileMissing is record-level, not event-level')
+// A real main (non-sidechain) record that emits ZERO standalone events (only a
+// tool_result) still means the main file is present — banner must stay off.
+const p3 = normalizeTranscriptSession('P3', [
+  { type: 'user', uuid: 'mr1', timestamp: '2026-01-01T00:00:00Z', sessionId: 'P3', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'r' }] } },
+  ...sidecar('P3', 'aidp3', 'tuNope', 'p', 'r'),
+])
+check(p3.events.some((e) => e.isOrphan), 'precondition: orphan sidecar present (threads > 0)')
+check(p3.meta.mainFileMissing === false, 'main file present (zero standalone events) → mainFileMissing false')
+
+console.log('Merge: incoming-internal distinct uuid-less records are NOT collapsed')
+// Two distinct permission-mode records with identical content (no uuid, no ts)
+// arriving in the same incoming batch must both survive — a combined ingest keeps
+// both. (Regression for the incoming-side self-dedup data loss.)
+const exDup = normalizeTranscriptSession('DUP', [{ type: 'user', uuid: 'd1', timestamp: '2026-01-01T00:00:00Z', sessionId: 'DUP', message: { role: 'user', content: 'go' } }])
+const inDup = normalizeTranscriptSession('DUP', [
+  { type: 'permission-mode', sessionId: 'DUP', permissionMode: 'plan' },
+  { type: 'permission-mode', sessionId: 'DUP', permissionMode: 'plan' },
+])
+const mDup = mergeSession(exDup, inDup)
+check(mDup.events.filter((e) => e.subtype === 'permission-mode').length === 2, 'two distinct uuid-less incoming records both preserved')
+// And a true re-drop of the same batch must NOT keep growing them.
+check(mergeSession(mDup, inDup).events.filter((e) => e.subtype === 'permission-mode').length === 2, 're-dropping the same batch does not duplicate (multiplicity dedup)')
+
+console.log('Merge: de-orphan migrates analyst work via idRemap')
+const exRm = normalizeTranscriptSession('RM', sidecar('RM', 'aidRM', 'tuRM', 'solve', 'answer'))
+const orphanIdRm = exRm.events.find((e) => e.isOrphan).id
+const inRm = normalizeTranscriptSession('RM', [agentMain('RM', 'tuRM', 'solve')])
+const mRm = mergeSession(exRm, inRm)
+check(mRm.idRemap instanceof Map && mRm.idRemap.has(orphanIdRm), 'idRemap contains the dissolved orphan id')
+const realParentRm = mRm.events.find((e) => e.toolUseId === 'tuRM' && !e.isOrphan)
+check(mRm.idRemap.get(orphanIdRm) === realParentRm.id, 'idRemap maps orphan id → real parent id')
+// Store-side application (what integrateSession does): flag + note + expansion follow.
+const { useFlagStore } = await import('../src/stores/flags.js')
+const flStore = useFlagStore()
+flStore.addOrUpdate({ sessionId: 'RM', eventId: orphanIdRm, color: '#e51400', note: 'the compaction I care about' })
+uiStore.threadExpanded[orphanIdRm] = true
+flStore.remapEventIds(mRm.idRemap)
+uiStore.remapEventIds(mRm.idRemap)
+check(!!flStore.getFlag(realParentRm.id) && flStore.getFlag(realParentRm.id).note === 'the compaction I care about', 'flag + note migrated from orphan to real parent')
+check(!flStore.getFlag(orphanIdRm), 'no dangling flag left on the old orphan id')
+check(uiStore.isThreadExpanded(realParentRm.id) === true, 'thread-expansion state migrated to the real parent')
+
+console.log('Merge: duplicate-orphan re-add yields empty idRemap (orphan id stable)')
+check(mergeSession(exRm, normalizeTranscriptSession('RM', sidecar('RM', 'aidRM', 'tuRM', 'solve', 'answer'))).idRemap.size === 0, 'no migration when the orphan stays an orphan')
+
+console.log('Merge: indexed correlateThreads binds many toolUseId threads correctly')
+const manyMain = []
+const manySide = []
+for (const id of ['x', 'y', 'z']) {
+  manyMain.push(agentMain('MANY', 'tu_' + id, 'prompt ' + id))
+  manySide.push(...sidecar('MANY', 'aid_' + id, 'tu_' + id, 'prompt ' + id, 'reply ' + id))
+}
+const many = normalizeTranscriptSession('MANY', [...manyMain, ...manySide])
+check(many.meta.unattachedAgents === 0 && many.meta.unattachedThreads === 0, 'indexed correlation binds all three threads to their toolUseId parents')
+for (const id of ['x', 'y', 'z']) {
+  const a = many.events.find((e) => e.toolUseId === 'tu_' + id)
+  const reply = many.events.find((e) => e.parentEventId === a.id && e.type === 'response')
+  check(!!reply && reply.text === 'reply ' + id, `thread ${id} bound to the correct parent via the toolUseId index`)
+}
+
+console.log('Merge: tool_result paired across the ingest boundary (compaction-split tools)')
+// A compaction snapshot can put a tool_use in one file and its tool_result in
+// another; loaded as separate ingests they land in different buckets. normalize
+// must preserve the unconsumed result and the merge must fold it in.
+const resultOnly = [
+  { type: 'user', uuid: 'bf0', timestamp: '2026-01-01T00:00:00Z', sessionId: 'BF', message: { role: 'user', content: 'go' } },
+  { type: 'user', uuid: 'bf1', timestamp: '2026-01-01T00:00:02Z', sessionId: 'BF', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tx', content: 'RESULT-TEXT', is_error: false }] } },
+]
+const exBf = normalizeTranscriptSession('BF', resultOnly)
+check(!!(exBf.meta.unpairedResults && exBf.meta.unpairedResults['tx']), 'unconsumed tool_result preserved on meta.unpairedResults')
+const useOnly = normalizeTranscriptSession('BF', [
+  { type: 'assistant', uuid: 'bf2', timestamp: '2026-01-01T00:00:01Z', sessionId: 'BF', message: { role: 'assistant', model: 'm', content: [{ type: 'tool_use', id: 'tx', name: 'Bash', input: { command: 'ls' } }] } },
+])
+const bfTool = mergeSession(exBf, useOnly).events.find((e) => e.toolUseId === 'tx')
+check(!!bfTool && bfTool.toolResultText === 'RESULT-TEXT', 'result folds onto the tool event after merge (result-first, use-later)')
+// Reverse order: tool_use ingested first, result-bearing file added later.
+const bfTool2 = mergeSession(useOnly, exBf).events.find((e) => e.toolUseId === 'tx')
+check(!!bfTool2 && bfTool2.toolResultText === 'RESULT-TEXT', 'result folds onto the tool event after merge (use-first, result-later)')
+// A fully self-contained session must NOT carry unpairedResults (no case-file bloat).
+check(tr.meta.unpairedResults === undefined, 'self-contained session has no unpairedResults overhead')
 
 if (failures) {
   console.error(`\n${failures} check(s) failed`)

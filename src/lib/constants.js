@@ -72,11 +72,16 @@ export const SESSION_KIND = {
   CODEX_HISTORY: 'codex-history',
 }
 
+// v4: events carry `threadId` (sub-agent thread identity) and orphan Agent events
+// carry the sidecar `toolUseId`, so logs added to a saved case later can dedup and
+// re-correlate sub-agent threads without the original files. Pre-v4 cases still
+// load and still merge — merge's decompose falls back to grouping children by
+// parentEventId when threadId is absent (slightly weaker cross-parse dedup).
 // v3: sub-agent invocations are now `type: 'agent'` (was `type: 'tool'` with
 // toolName matching AGENT_TOOL_NAMES). v2 case files migrate on load.
 // v2: events may carry parentEventId/depth (sub-agent threads flattened into the
 // main events array instead of nested on event.thread). v1 case files migrate on load.
-export const CASE_SCHEMA_VERSION = 3
+export const CASE_SCHEMA_VERSION = 4
 export const DEFAULT_GAP_THRESHOLD_MIN = 60
 
 // Names of the sub-agent / task tool across Claude Code versions. The tool was

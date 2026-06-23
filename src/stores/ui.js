@@ -89,6 +89,23 @@ export const useUiStore = defineStore('ui', () => {
     for (const id of Object.keys(boxOverrides)) delete boxOverrides[id]
   }
 
+  // Carry per-box collapse overrides and thread-expansion state across an event-id
+  // change (merge de-orphan: an orphan synthetic's id becomes a real parent's id).
+  // boxOverrides is keyed by event id, threadExpanded by parent (the orphan WAS a
+  // parent), so both must follow. `map` is oldId -> newId.
+  function remapEventIds(map) {
+    for (const [oldId, newId] of map) {
+      if (oldId in boxOverrides) {
+        boxOverrides[newId] = boxOverrides[oldId]
+        delete boxOverrides[oldId]
+      }
+      if (oldId in threadExpanded) {
+        threadExpanded[newId] = threadExpanded[oldId]
+        delete threadExpanded[oldId]
+      }
+    }
+  }
+
   function snapshot() {
     return {
       redactionOn: redactionOn.value,
@@ -145,6 +162,7 @@ export const useUiStore = defineStore('ui', () => {
     isCollapsed,
     toggleBox,
     collapseAllType,
+    remapEventIds,
     snapshot,
     restore,
   }

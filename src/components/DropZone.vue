@@ -1,26 +1,13 @@
 <script setup>
-import { ref } from 'vue'
 import { useWorkspaceStore } from '../stores/workspace.js'
 import { readCaseFile } from '../lib/caseFile.js'
+import { useFileDrop } from '../composables/useFileDrop.js'
 
 defineProps({ full: Boolean })
 
 const ws = useWorkspaceStore()
-const dragging = ref(false)
-const fileInput = ref(null)
 
-// handleFiles snapshots the FileList synchronously (Array.from below), so it is safe
-// to clear the input value right after — this lets re-picking the same file/folder
-// (e.g. after a failed load) fire `change` again.
-function onPick(e) {
-  handleFiles(e.target.files)
-  e.target.value = ''
-}
-
-async function handleFiles(fileList) {
-  const files = Array.from(fileList)
-  if (!files.length) return
-
+async function handleFiles(files) {
   // A .json / .json.gz file is a saved case (the .json extension rules out the
   // .jsonl transcripts). readCaseFile validates it and throws if it isn't one,
   // in which case we fall through to normal log ingest.
@@ -37,35 +24,7 @@ async function handleFiles(fileList) {
   ws.ingestFiles(files)
 }
 
-function onDrop(e) {
-  dragging.value = false
-  if (e.dataTransfer?.items) {
-    // support folder drops via webkitGetAsEntry where available
-    const files = []
-    const items = Array.from(e.dataTransfer.items)
-    const entries = items.map((it) => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean)
-    if (entries.some((en) => en.isDirectory)) {
-      collectEntries(entries).then(handleFiles)
-      return
-    }
-  }
-  handleFiles(e.dataTransfer.files)
-}
-
-async function collectEntries(entries) {
-  const out = []
-  async function walk(entry) {
-    if (entry.isFile) {
-      await new Promise((res) => entry.file((f) => (out.push(f), res())))
-    } else if (entry.isDirectory) {
-      const reader = entry.createReader()
-      const items = await new Promise((res) => reader.readEntries(res))
-      for (const it of items) await walk(it)
-    }
-  }
-  for (const e of entries) await walk(e)
-  return out
-}
+const { dragging, fileInput, onPick, onDrop } = useFileDrop(handleFiles)
 </script>
 
 <template>

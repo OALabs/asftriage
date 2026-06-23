@@ -47,6 +47,19 @@ export const useTranslationStore = defineStore('translation', () => {
     for (const k of Object.keys(pending)) delete pending[k]
   }
 
+  // Move per-event translation state when an event id changes under a merge
+  // de-orphan (orphan synthetic -> real parent). `map` is oldId -> newId.
+  function remapEventIds(map) {
+    for (const obj of [cache, active, pending]) {
+      for (const [oldId, newId] of map) {
+        if (oldId in obj) {
+          obj[newId] = obj[oldId]
+          delete obj[oldId]
+        }
+      }
+    }
+  }
+
   function snapshot() {
     // Persist both the translated text and which boxes were shown translated, so
     // a reloaded case renders exactly as it did at save time (the text is cached,
@@ -72,6 +85,7 @@ export const useTranslationStore = defineStore('translation', () => {
     toggle,
     acknowledgeWarning,
     clear,
+    remapEventIds,
     snapshot,
     restore,
   }

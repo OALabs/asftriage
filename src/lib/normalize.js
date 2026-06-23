@@ -457,6 +457,13 @@ function makeThread(ordered, threadId, toolResultMap) {
   ordered.forEach((rec) => {
     recordToEvents(rec, rec._idx, toolResultMap, rec.sessionId).forEach((e) => events.push(e))
   })
+  // Stamp the thread's native id on every child event. This is the ONE piece of
+  // identity the flattened event stream would otherwise lose: agentId (v2.x) /
+  // root uuid (legacy) is the only key stable across independent parses, so the
+  // merge engine relies on it to (a) dedup a re-dropped sidecar and (b) regroup
+  // a session's children back into threads without the raw records. ~17 bytes
+  // per child; the analysis itself never reads it.
+  for (const e of events) e.threadId = threadId
   const rootPrompt = events.find((e) => e.type === EVENT_TYPES.PROMPT)
   // Any record from the same sidecar carries the same __asfMeta; the first
   // populated one is authoritative.
@@ -524,6 +531,32 @@ function correlateThreads(agentEvents, threads) {
     }
     remaining.delete(th)
   }
+  // Find the first still-unbound thread in `list` (preserves the original
+  // "first match in thread order wins" semantics on the unexpected key collision).
+  const bindFirst = (agent, list) => {
+    if (!list) return
+    for (const th of list) {
+      if (remaining.has(th)) {
+        bind(agent, th)
+        return
+      }
+    }
+  }
+  // Index threads by candidate key so each pass is O(agents + threads) instead of a
+  // nested scan. The quadratic shape bit sessions with many Agent calls whose
+  // sidecars carry no toolUseId AND whose prompts don't match: nothing bound, so the
+  // old inner loops ran in full on every (re-)correlation, including each merge.
+  const index = (items, keyOf) => {
+    const m = new Map()
+    for (const it of items) {
+      const k = keyOf(it)
+      if (!k) continue
+      let list = m.get(k)
+      if (!list) m.set(k, (list = []))
+      list.push(it)
+    }
+    return m
+  }
 
   // Primary: deterministic match by toolUseId (stamped onto v2.x sidecar records
   // by the worker from the agent-*.meta.json file, when the meta carries one —
@@ -532,28 +565,22 @@ function correlateThreads(agentEvents, threads) {
   // expected. If two agents ever shared a toolUseId the first-bound wins, which
   // is order-dependent but harmless (the duplicate would have to be a Claude
   // platform bug, not analyst input).
+  const threadsByToolUseId = index(threads, (th) => th.toolUseId || null)
   for (const agent of agentEvents) {
     if (!agent.toolUseId) continue
-    for (const th of remaining) {
-      if (th.toolUseId && th.toolUseId === agent.toolUseId) {
-        bind(agent, th)
-        break
-      }
-    }
+    bindFirst(agent, threadsByToolUseId.get(agent.toolUseId))
   }
 
   // Legacy: exact prompt match (Claude Code transcripts before sidecars existed
   // had the sub-agent root prompt equal to the parent Task tool_use input prompt).
+  // Index only the threads still unbound after the primary pass.
+  const threadsByPrompt = index(remaining, (th) => (th.rootPromptText ? th.rootPromptText.trim() : ''))
   for (const agent of agentEvents) {
     if (agent._threadEvents) continue
     const wanted = (agent.toolInput && (agent.toolInput.prompt || agent.toolInput.description)) || ''
-    if (!wanted) continue
-    for (const th of remaining) {
-      if (th.rootPromptText && th.rootPromptText.trim() === wanted.trim()) {
-        bind(agent, th)
-        break
-      }
-    }
+    const key = wanted.trim()
+    if (!key) continue
+    bindFirst(agent, threadsByPrompt.get(key))
   }
 
   // Last-resort: assign leftover threads to unmatched agents in file order.
@@ -588,7 +615,64 @@ export function normalizeTranscriptSession(sessionId, records) {
   })
 
   const threads = buildThreads(side, toolResultMap)
-  const agentEvents = mainEvents.filter((e) => e.type === EVENT_TYPES.AGENT)
+
+  // Record-derived identity fields (cannot be reconstructed from events alone).
+  const sample = records.find((r) => r.slug || r.cwd || r.project) || records[0] || {}
+  const metaIdentity = {
+    slug: sample.slug || null,
+    project: sample.cwd || sample.project || null,
+    gitBranch: sample.gitBranch || null,
+    version: sample.version || null,
+  }
+
+  const result = composeTranscript(sessionId, mainEvents, threads, {
+    metaIdentity,
+    recordCount: records.length,
+    // Record-level: only true when NO main (non-sidechain) file was loaded at all.
+    // A main file that happens to emit zero standalone events (e.g. only
+    // tool_result-bearing user records) is still "present" — distinct from the
+    // event-level approximation, which can't tell those apart.
+    mainFileMissing: main.length === 0 && side.length > 0,
+  })
+
+  // Preserve tool_results whose tool_use isn't in THIS bucket. Normally every
+  // result pairs with a tool_use here and is folded into that event. But a
+  // compaction snapshot can record a tool_use in a sub-agent sidecar while its
+  // result lives in the main file (or vice versa); parsed in separate ingests,
+  // the use and result land in different buckets and the result would be silently
+  // dropped. Stash the unconsumed ones on meta so a later merge can pair them
+  // (merge.js#backfillResults). Empty for a self-contained session — no overhead.
+  const unpaired = unpairedResults(toolResultMap, result.events)
+  if (Object.keys(unpaired).length) result.meta.unpairedResults = unpaired
+  return result
+}
+
+// tool_use_ids that have a result in the map but no consuming tool/agent event in
+// this session (their tool_use lives in a different file/bucket).
+function unpairedResults(toolResultMap, events) {
+  const consumed = new Set()
+  for (const e of events) if (e.toolUseId) consumed.add(e.toolUseId)
+  const out = {}
+  for (const [id, r] of toolResultMap) if (!consumed.has(id)) out[id] = { text: r.text, isError: r.isError }
+  return out
+}
+
+// Correlate sub-agent threads to their parent Agent calls, synthesize orphans
+// for the unmatched, splice everything into one flat event stream, and derive
+// meta. This is the shared core of transcript assembly: `normalizeTranscriptSession`
+// feeds it freshly-parsed records, and the merge engine (src/lib/merge.js) feeds
+// it the decomposed union of an existing session and newly-dropped logs. Keeping
+// it in one place is what lets "add more logs later" produce byte-identical
+// structure to a single combined ingest.
+//
+//   mainEvents  — top-level (non-sidechain) events, real Agent parents included,
+//                 in their natural file/merge order. NO synthesized orphans.
+//   threads     — thread objects (from buildThreads or reconstructed by decompose);
+//                 each carries `events` (its children) + correlation keys.
+//   opts        — { metaIdentity, recordCount } record-derived meta the event
+//                 stream can't recover; preserved verbatim across merges.
+export function composeTranscript(sessionId, mainEvents, threads, { metaIdentity = {}, recordCount = 0, mainFileMissing } = {}) {
+  const agentEvents = mainEvents.filter((e) => e.type === EVENT_TYPES.AGENT && !e.isOrphan)
   const unattached = correlateThreads(agentEvents, threads)
   // Promote sidecar metadata onto the parent tool event so the UI can render
   // it even when tool_use.input didn't inline subagent_type. Runs AFTER
@@ -632,13 +716,24 @@ export function normalizeTranscriptSession(sessionId, records) {
   // events as first-class.
   const events = flattenThreads(allAgentParents, eventsWithOrphans)
 
-  const meta = computeMeta(sessionId, records, events, SESSION_KIND.TRANSCRIPT)
+  const meta = {
+    sessionId,
+    kind: SESSION_KIND.TRANSCRIPT,
+    slug: metaIdentity.slug || null,
+    project: metaIdentity.project || null,
+    gitBranch: metaIdentity.gitBranch || null,
+    version: metaIdentity.version || null,
+    recordCount,
+    ...deriveMetaFromEvents(events),
+  }
   meta.unattachedThreads = unattached.size
   meta.unattachedAgents = unattachedAgents
-  // When the analyst dropped only sidecars (no `<sessionId>.jsonl` main file),
-  // there are zero non-sidechain records. The UI uses this to surface a
-  // persistent banner so the analyst knows they're looking at partial data.
-  meta.mainFileMissing = main.length === 0 && side.length > 0
+  // "No main transcript loaded" is about whether a main FILE was ingested, which
+  // is a record-level fact the caller passes in (normalizeTranscriptSession knows
+  // main.length; the merge engine ANDs both sides). Fall back to an event-level
+  // approximation only when no caller signal is provided.
+  meta.mainFileMissing =
+    mainFileMissing !== undefined ? mainFileMissing : mainEvents.length === 0 && threads.length > 0
   return { sessionId, events, meta }
 }
 
@@ -648,14 +743,25 @@ export function normalizeTranscriptSession(sessionId, records) {
 // chip + banner, plus `_threadEvents` so flattenThreads can splice the
 // transcript content as children.
 function synthesizeOrphanAgent(thread, sessionId) {
-  const reason = classifyOrphan(thread)
+  // Prefer values carried on the thread from a prior pass. During a merge the
+  // thread is reconstructed from already-flattened events and has no rawRecords,
+  // so classifyOrphan / extractCompactMetadata cannot re-derive these — the
+  // decompose step copies the existing orphan's orphanReason / compactionContext
+  // onto the thread so re-synthesis is lossless. `!== undefined` (not truthiness)
+  // preserves a genuine `null` compactionContext without recomputing.
+  const reason = thread.orphanReason || classifyOrphan(thread)
   const firstEvent = thread.events && thread.events[0]
   const ts = firstEvent ? firstEvent.ts : null
   const tsISO = firstEvent ? firstEvent.tsISO : null
   // rawIndex pulled from the first child so chronological tiebreaks (when ts
   // values are equal or null) still place the synthetic close to its events.
   const rawIndex = firstEvent ? firstEvent.rawIndex : Number.MAX_SAFE_INTEGER
-  const compactionContext = reason === 'compaction' ? extractCompactMetadata(thread) : null
+  const compactionContext =
+    thread.compactionContext !== undefined
+      ? thread.compactionContext
+      : reason === 'compaction'
+        ? extractCompactMetadata(thread)
+        : null
   const agentType =
     reason === 'compaction'
       ? thread.agentType || 'compaction snapshot'
@@ -674,7 +780,10 @@ function synthesizeOrphanAgent(thread, sessionId) {
     isOrphan: true,
     orphanReason: reason,
     toolName: 'Agent',
-    toolUseId: null,
+    // Carry the sidecar meta's toolUseId (when it had one) so that if the parent
+    // transcript is added LATER, correlateThreads can de-orphan this thread by the
+    // deterministic toolUseId key rather than falling back to prompt match.
+    toolUseId: thread.toolUseId || null,
     toolInput: null,
     toolInputText: '',
     toolResultText: '',

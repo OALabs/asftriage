@@ -70,7 +70,10 @@ export async function readCaseFile(file) {
   // Each migration step is gated on the exact prior version it covers, not on
   // `< CASE_SCHEMA_VERSION`, so a malformed/zero schemaVersion can't silently
   // coerce through the migration chain. Chain v1 -> v2 -> v3 sequentially so a
-  // single readCaseFile call carries an old case all the way to current.
+  // single readCaseFile call carries an old case up through v3. There is
+  // deliberately no v3 -> v4 step: v4 only ADDS optional event fields (threadId,
+  // orphan toolUseId), which a pre-v4 case simply lacks — the merge engine's
+  // decompose tolerates their absence, so no structural rewrite is required.
   if (data.schemaVersion === 1) migrateV1toV2(data)
   if (data.schemaVersion === 2) migrateV2toV3(data)
   // Idempotent normalization sweep that runs on every load regardless of the
