@@ -72,10 +72,14 @@ watch(
   },
 )
 
-// re-measure when collapse-all toggles change heights
+// Re-measure when ANY per-type collapse toggle changes box heights in place.
+// Watching the reactive map deeply (instead of enumerating specific keys) means
+// new EVENT_TYPES added in the future are picked up automatically — no need to
+// remember to extend the watcher when a new type appears in `typeCollapsed`.
 watch(
-  () => [ui.typeCollapsed.prompt, ui.typeCollapsed.response, ui.typeCollapsed.thinking, ui.typeCollapsed.tool],
+  () => ui.typeCollapsed,
   () => nextTick(() => rowVirtualizer.value.measure()),
+  { deep: true },
 )
 
 const scrollOffset = computed(() => rowVirtualizer.value.scrollOffset || 0)

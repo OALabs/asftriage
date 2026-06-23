@@ -48,8 +48,9 @@ export function useScopedSelectAll() {
     const card = cardOfSelection(sel)
     if (!card) return // caret isn't in a card — leave the page-wide select-all alone
     // Select only the card BODY (the message text), not the header (role + timestamp).
-    // querySelector returns this card's own body (the first .cf-card-body descendant,
-    // which wraps any nested sub-agent cards).
+    // Sub-agent child events render as their own top-level cards in the flattened
+    // timeline, not as DOM descendants of the parent — so this body is just this
+    // card's own message text.
     const body = card.querySelector('.cf-card-body')
     if (!body) return // collapsed card has no body — leave native select-all alone
     // Progressive: if the body is already fully selected, fall through to native.

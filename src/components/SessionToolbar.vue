@@ -17,6 +17,7 @@ const typeLabels = [
   [EVENT_TYPES.RESPONSE, 'Responses'],
   [EVENT_TYPES.THINKING, 'Monologue'],
   [EVENT_TYPES.TOOL, 'Tools'],
+  [EVENT_TYPES.AGENT, 'Agent'],
 ]
 
 function toggleType(type) {

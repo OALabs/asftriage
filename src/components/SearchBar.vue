@@ -65,6 +65,8 @@ function onEnter(e) {
       <option :value="EVENT_TYPES.RESPONSE">Responses</option>
       <option :value="EVENT_TYPES.THINKING">Monologue</option>
       <option :value="EVENT_TYPES.TOOL">Tools</option>
+      <option :value="EVENT_TYPES.AGENT">Agent</option>
+      <option :value="EVENT_TYPES.SYSTEM">System</option>
     </select>
 
     <select v-model="search.sessionScope" class="cf-select rounded border border-border bg-bg pl-2 py-1 text-fg">

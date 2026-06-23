@@ -76,8 +76,31 @@ npm run preview  # serve the built dist/ locally to check it
 - **Chat-like timeline**: user prompts (offset left), assistant responses, internal
   monologue (thinking), and tool calls + results (paired), each individually collapsible;
   collapse-all per type from the toolbar.
-- **Sub-agent threads**: `Task` calls expand to show the sub-agent prompt/result and, when
-  the log inlines the sidechain (`isSidechain`), its full nested sub-timeline.
+- **Sub-agent threads**: `Task` / `Agent` (Claude Code ≥ 2.1) calls render as their own
+  first-class event type — warm-amber `Agent` boxes left-justified like a user prompt
+  (an Agent call is "the start of a sub-agent loop"), with their own Collapse pill in
+  the toolbar and their own type-scope in the search bar. Below each Agent card sits an
+  Expand button that splices the sub-agent's events into the timeline inline, each child
+  bordered by a continuous warm-amber bar so the analyst sees the thread's extent at a
+  glance. When the sub-agent transcript wasn't loaded, the slot under the card shows a
+  red "No sub-agent transcript loaded" pill instead.
+  Sub-agent transcripts that have no parent Agent call in the loaded data (e.g. the
+  analyst dropped only sidecars, or Claude Code's auto-compaction snapshots which have
+  no spawning call) are still surfaced — as **synthetic Agent boxes** placed
+  chronologically by the first child's timestamp, labeled `compaction` (for
+  `agentId` starting `acompact-`) or `orphan` (for everything else) so the analyst
+  isn't fooled into thinking they were user-spawned. When the main `<sessionId>.jsonl`
+  is missing entirely, the session opens with a persistent red banner explaining the
+  gap. Forensic-tool principle: never silently drop data.
+  Two on-disk layouts are supported:
+  - **Legacy (≤ ~2.0)**: sidechain records inlined in the main transcript with
+    `isSidechain: true`, correlated by parent-Task prompt match.
+  - **v2.x sidecar**: sub-agents live in `<session-id>/subagents/agent-<id>.jsonl` paired
+    with `agent-<id>.meta.json`. The meta always carries `agentType`; some captures also
+    include `description` and `toolUseId`. Correlation prefers `toolUseId` (deterministic)
+    when present, otherwise falls back to root-prompt match. Drop the project tree or the
+    session subdir so the sidecars come along. Sub-agent events are first-class in the
+    timeline (search and flag-nav reach them; jumping auto-expands the parent thread).
 - **VSCode-style minimap**: a colored content-pattern overview on the right for fast
   navigation of very large sessions (tested on a 212 MB / 78 k-record transcript).
 - **Redaction**: non-destructive, reversible masking of IPs, hostnames, emails, URLs,
@@ -102,6 +125,13 @@ Validated against real transcripts. Records are line-delimited JSON; a `user` re
 real prompt only when its content is a string/text block (otherwise it carries a
 `tool_result`). Assistant content blocks are `text` / `thinking` / `tool_use`. A single
 `sessionId` can span weeks via resumes, so session boundaries are by `sessionId`, not time.
+
+Claude Code v2.x adds several top-level record types beyond `user` / `assistant` / `system`.
+asftriage surfaces every one as a `system` timeline event (with a stable `subtype`) so the
+analyst can see session-state transitions instead of having them silently dropped:
+`mode`, `permission-mode`, `agent-setting`, `last-prompt`, `queue-operation`,
+`attachment`, `file-history-snapshot`. Unrecognized record types fall through a catch-all
+that emits a `system` event with the raw payload as text — nothing is ever dropped silently.
 
 ### Codex CLI
 

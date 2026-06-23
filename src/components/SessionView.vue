@@ -20,8 +20,17 @@ const meta = computed(() => ws.sessions[props.sessionId])
 
 const filtered = computed(() => {
   const list = events.getEvents(props.sessionId)
-  if (!ui.systemCollapsed) return list
-  return list.filter((e) => e.type !== EVENT_TYPES.SYSTEM)
+  const dropSystem = ui.systemCollapsed
+  // Touch reactive thread state so the computed re-runs on toggle. Reading a
+  // reactive object's property keys would also work, but a getter on the store
+  // keeps the dependency explicit.
+  const threadExpanded = ui.threadExpanded
+  return list.filter((e) => {
+    if (dropSystem && e.type === EVENT_TYPES.SYSTEM) return false
+    // Sub-agent child events: hide unless their parent's thread is expanded.
+    if (e.parentEventId && !threadExpanded[e.parentEventId]) return false
+    return true
+  })
 })
 
 const renderList = computed(() => withGapDividers(filtered.value, ui.gapThresholdMin))

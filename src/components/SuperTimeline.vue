@@ -38,7 +38,13 @@ const items = computed(() => {
       total: sessions.length,
     })
     let list = events.getEvents(meta.sessionId)
-    if (ui.systemCollapsed) list = list.filter((e) => e.type !== EVENT_TYPES.SYSTEM)
+    const dropSystem = ui.systemCollapsed
+    const threadExpanded = ui.threadExpanded
+    list = list.filter((e) => {
+      if (dropSystem && e.type === EVENT_TYPES.SYSTEM) return false
+      if (e.parentEventId && !threadExpanded[e.parentEventId]) return false
+      return true
+    })
     for (const it of withGapDividers(list, ui.gapThresholdMin)) out.push(it)
   })
   return out
@@ -91,10 +97,13 @@ watch(
   },
 )
 
-// re-measure when collapse-all toggles change row heights
+// Re-measure when ANY per-type collapse toggle changes row heights. Deep watch
+// on the reactive map so new EVENT_TYPES are picked up without touching this
+// file (the previous hardcoded key list silently missed AGENT).
 watch(
-  () => [ui.typeCollapsed.prompt, ui.typeCollapsed.response, ui.typeCollapsed.thinking, ui.typeCollapsed.tool],
+  () => ui.typeCollapsed,
   () => nextTick(() => rowVirtualizer.value.measure()),
+  { deep: true },
 )
 
 const scrollOffset = computed(() => rowVirtualizer.value.scrollOffset || 0)

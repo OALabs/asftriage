@@ -33,7 +33,7 @@ const GITHUB_URL = 'https://github.com/OALabs/asftriage'
       class="rounded-sm text-muted hover:text-accentfg hover:underline focus-visible:underline focus-visible:outline-none"
       aria-label="Fork ASF Triage on GitHub (opens in a new tab)"
     >
-      Fork<span class="hidden sm:inline"> on GitHub</span>
+      Fork on GitHub
     </a>
   </footer>
 </template>

@@ -48,6 +48,11 @@ const PATHS = {
     h('path', { d: 'M5 5 8 2 11 5' }),
     h('path', { d: 'M3 11v1.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V11' }),
   ],
+  warning: () => [
+    h('path', { d: 'M8 2 14.5 13.5h-13z' }),
+    h('path', { d: 'M8 6.5v3.5', 'stroke-width': 1.8 }),
+    h('circle', { cx: 8, cy: 11.8, r: 0.4, fill: 'currentColor', stroke: 'none' }),
+  ],
 }
 
 // Functional (instance-less) component. Parent-supplied attributes (class, style,

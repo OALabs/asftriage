@@ -3,7 +3,7 @@ import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useUiStore } from '../stores/ui.js'
 import { useFlagStore } from '../stores/flags.js'
 import { estimateItemSize } from '../lib/sizing.js'
-import { typeColor, errorColor } from '../lib/constants.js'
+import { typeColor, errorColor, EVENT_TYPES, LEFT_OFFSET_TYPES } from '../lib/constants.js'
 
 const props = defineProps({
   items: { type: Array, required: true },
@@ -69,27 +69,43 @@ function drawLayer() {
   ctx.clearRect(0, 0, W, H)
 
   const { sizes, offsets, total } = cached
+  // Hoist colors that don't vary per row out of the hot loop. fillStyle writes
+  // re-parse the color string on every assignment in some browsers; on huge
+  // sessions with tens of thousands of nested events this matters.
+  const gapColor = typeColor(ui.theme, 'gap')
+  const errColor = errorColor(ui.theme)
+  const agentStrip = typeColor(ui.theme, EVENT_TYPES.AGENT)
+  const headerColor = ui.theme === 'light' ? 'rgba(0,0,0,0.45)' : 'rgba(255,255,255,0.6)'
+
   for (let i = 0; i < props.items.length; i++) {
     const it = props.items[i]
     const y = (offsets[i] / total) * H
     const h = Math.max(0.6, (sizes[i] / total) * H)
     if (it.kind === 'gap') {
-      ctx.fillStyle = typeColor(ui.theme, 'gap')
+      ctx.fillStyle = gapColor
       ctx.fillRect(0, y, W, Math.max(1.5, h))
       continue
     }
     // Supertimeline session page-breaks: a crisp full-width boundary line rather
     // than a solid band, so it reads as a separator without dominating the map.
     if (it.kind === 'session-header') {
-      ctx.fillStyle = ui.theme === 'light' ? 'rgba(0,0,0,0.45)' : 'rgba(255,255,255,0.6)'
+      ctx.fillStyle = headerColor
       ctx.fillRect(0, y, W, 2)
       continue
     }
     const e = it.event
-    ctx.fillStyle = e.isError ? errorColor(ui.theme) : typeColor(ui.theme, e.type)
-    // prompts offset-left to mirror the chat layout
-    const x = e.type === 'prompt' ? 2 : 10
+    ctx.fillStyle = e.isError ? errColor : typeColor(ui.theme, e.type)
+    // Left-offset event types (prompt + agent) mirror the chat-style timeline
+    // layout — both render in the same horizontal lane in the minimap.
+    const x = LEFT_OFFSET_TYPES.has(e.type) ? 2 : 10
     ctx.fillRect(x, y, W - x - 4, h)
+    // Sub-agent children (parentEventId set): paint a thin warm-amber strip at
+    // the far left of the row so the analyst can locate sub-agent threads at
+    // a glance in the minimap, matching the colored bar in the timeline.
+    if (e.parentEventId) {
+      ctx.fillStyle = agentStrip
+      ctx.fillRect(0, y, 2, h)
+    }
   }
 
   // flag ticks

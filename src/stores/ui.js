@@ -44,7 +44,6 @@ export const useUiStore = defineStore('ui', () => {
   const timezone = ref('UTC')
   // System events are shown by default; collapsing hides them (mirrors typeCollapsed).
   const systemCollapsed = ref(false)
-  const showSidechain = ref(true)
   const gapThresholdMin = ref(DEFAULT_GAP_THRESHOLD_MIN)
   const theme = ref('dark') // 'dark' | 'light'
 
@@ -54,11 +53,24 @@ export const useUiStore = defineStore('ui', () => {
     [EVENT_TYPES.RESPONSE]: false,
     [EVENT_TYPES.THINKING]: false,
     [EVENT_TYPES.TOOL]: false,
+    [EVENT_TYPES.AGENT]: false,
   })
 
   // Per-box explicit overrides: eventId -> boolean (collapsed). Takes precedence
   // over the type-level default.
   const boxOverrides = reactive({})
+
+  // Sub-agent thread expansion state: parentEventId -> true means expanded.
+  // Default (unset) is collapsed, so the timeline doesn't dump ~100 sub-agent
+  // events on the analyst before they ask. Persists in the case file so
+  // expansion choices survive a save/reload.
+  const threadExpanded = reactive({})
+  function toggleThread(eventId) {
+    threadExpanded[eventId] = !threadExpanded[eventId]
+  }
+  function isThreadExpanded(eventId) {
+    return !!threadExpanded[eventId]
+  }
 
   function isCollapsed(event) {
     if (event.id in boxOverrides) return boxOverrides[event.id]
@@ -83,11 +95,11 @@ export const useUiStore = defineStore('ui', () => {
       redactionFilters: redactionFilters.value.map((f) => ({ ...f })),
       timezone: timezone.value,
       systemCollapsed: systemCollapsed.value,
-      showSidechain: showSidechain.value,
       gapThresholdMin: gapThresholdMin.value,
       theme: theme.value,
       typeCollapsed: { ...typeCollapsed },
       boxOverrides: { ...boxOverrides },
+      threadExpanded: { ...threadExpanded },
     }
   }
 
@@ -101,7 +113,6 @@ export const useUiStore = defineStore('ui', () => {
       : defaultFilters()
     timezone.value = s.timezone || 'UTC'
     systemCollapsed.value = !!s.systemCollapsed
-    showSidechain.value = s.showSidechain !== false
     // 0 is a valid threshold (disables gap dividers), so guard on type, not falsiness.
     gapThresholdMin.value =
       typeof s.gapThresholdMin === 'number' ? s.gapThresholdMin : DEFAULT_GAP_THRESHOLD_MIN
@@ -109,6 +120,8 @@ export const useUiStore = defineStore('ui', () => {
     Object.assign(typeCollapsed, s.typeCollapsed || {})
     Object.keys(boxOverrides).forEach((k) => delete boxOverrides[k])
     Object.assign(boxOverrides, s.boxOverrides || {})
+    Object.keys(threadExpanded).forEach((k) => delete threadExpanded[k])
+    Object.assign(threadExpanded, s.threadExpanded || {})
   }
 
   return {
@@ -122,11 +135,13 @@ export const useUiStore = defineStore('ui', () => {
     redactSelection,
     timezone,
     systemCollapsed,
-    showSidechain,
     gapThresholdMin,
     theme,
     typeCollapsed,
     boxOverrides,
+    threadExpanded,
+    toggleThread,
+    isThreadExpanded,
     isCollapsed,
     toggleBox,
     collapseAllType,

@@ -8,6 +8,13 @@ import {
   normalizeCodexSession,
   normalizeCodexHistorySession,
 } from '../lib/normalize.js'
+import {
+  LOG_EXT_RE,
+  AGENT_META_RE,
+  AGENT_JSONL_RE,
+  TRANSCRIPT_SESSION_RE,
+  basename,
+} from '../lib/fileMatch.js'
 
 self.onmessage = async (e) => {
   const { type, files } = e.data
@@ -24,7 +31,60 @@ async function parseFiles(files) {
   const sessions = new Map()
   let totalParseErrors = 0
 
-  for (const file of files) {
+  // 1. Allowlist filter + sidecar partition. Non-log files are dropped silently.
+  //    Pairing uses normalized basenames so a folder drop where File.name
+  //    includes a relative path still matches.
+  const logFiles = []
+  const metaFiles = []
+  for (const f of files) {
+    const name = basename(f)
+    if (!LOG_EXT_RE.test(name)) continue
+    if (AGENT_META_RE.test(name)) metaFiles.push({ file: f, name })
+    else logFiles.push({ file: f, name })
+  }
+
+  // 2. Pre-read agent-*.meta.json sidecars into a stem -> meta map. These files
+  //    are single JSON objects (not line-delimited), so read them one-shot.
+  //    Real meta files observed in ~/.claude/projects in the wild always carry
+  //    `agentType` plus opportunistic `description` and `toolUseId`.
+  //    toolUseId is the parent tool_use.id in the main transcript and is the
+  //    deterministic correlation key when present; when absent, correlation
+  //    falls back to root-prompt match. Keep any meta with at least one
+  //    populated field so the v2.x normalize path can promote agentType /
+  //    description onto the parent chip.
+  const metaByStem = new Map()
+  for (const { file, name } of metaFiles) {
+    const stem = name.match(AGENT_META_RE)[1]
+    try {
+      const obj = JSON.parse(await file.text())
+      if (!obj || typeof obj !== 'object') continue
+      if (obj.agentType || obj.toolUseId || obj.description) {
+        if (metaByStem.has(stem)) {
+          // Two metas with the same stem in one drop — pathological, but
+          // possible if the user dragged in overlapping snapshots. First wins
+          // (matches typical OS folder-walk read order); count the rest as
+          // parse errors so the analyst sees a signal.
+          totalParseErrors++
+          continue
+        }
+        metaByStem.set(stem, {
+          agentType: obj.agentType || null,
+          toolUseId: obj.toolUseId || null,
+          description: obj.description || null,
+        })
+      }
+    } catch {
+      // Malformed meta file — count as a parse error.
+      totalParseErrors++
+    }
+  }
+
+  // 3. Stream every log file. Sub-agent jsonl records get `__asfMeta` stamped
+  //    on (correlation hint for the normalizer); transcripts get a per-file
+  //    sessionId fallback so records that don't carry their own sessionId
+  //    (file-history-snapshot, etc.) bucket with their siblings instead of
+  //    forming a phantom `__unknown__` session.
+  for (const { file, name } of logFiles) {
     const sniff = []
     let parseErrors = 0
     let kind = null
@@ -33,6 +93,30 @@ async function parseFiles(files) {
     // flush under that id once the file is fully read.
     const codexRecords = []
     let codexSessionId = null
+
+    const agentStemMatch = name.match(AGENT_JSONL_RE)
+    const subagentMeta = agentStemMatch ? metaByStem.get(agentStemMatch[1]) || null : null
+
+    // Per-file sessionId attribution.
+    //
+    // Most transcript records carry their own sessionId. A few v2.x record
+    // types (notably `file-history-snapshot`) don't, and we want them to bucket
+    // with their siblings instead of forming a phantom `__unknown__` session.
+    //
+    // But this fallback is only safe when the FILE represents a single
+    // session. Claude Code can append to a transcript across resumes, in which
+    // case one file legitimately carries multiple sessionIds — attributing
+    // sessionId-less records to the first session seen would mis-bind them.
+    // So: collect candidate sessionIds across the whole file, defer stamping
+    // sessionId-less records until end-of-file, and only stamp when exactly
+    // one distinct sessionId was observed.
+    //
+    // Candidates are seeded with the filename match (transcripts named
+    // `<sessionId>.jsonl`) so a sessionId-less-only file still resolves.
+    const fileSessionMatch = name.match(TRANSCRIPT_SESSION_RE)
+    const observedSessionIds = new Set()
+    if (fileSessionMatch) observedSessionIds.add(fileSessionMatch[1])
+    const orphanRecords = [] // sessionId-less transcript records, awaiting attribution
 
     await streamLines(file, (line, loaded, size) => {
       if (!line) return
@@ -43,6 +127,11 @@ async function parseFiles(files) {
         parseErrors++
         return
       }
+
+      // Stamp sidecar meta defensively — only when the field is genuinely
+      // missing. `!('__asfMeta' in obj)` (vs `==`/`!=` null) explicitly
+      // distinguishes "field not present" from "field present and null".
+      if (subagentMeta && !('__asfMeta' in obj)) obj.__asfMeta = subagentMeta
 
       if (kind === null) {
         sniff.push(obj)
@@ -60,16 +149,37 @@ async function parseFiles(files) {
       } else if (k === 'codex-history') {
         bucketCodex(sessions, obj.session_id || '__unknown__', obj, 'codex-history')
       } else {
-        bucket(sessions, obj, k)
+        // Transcript record. If it carries a sessionId, bucket immediately;
+        // otherwise hold it for the post-stream attribution pass.
+        if (typeof obj.sessionId === 'string' && obj.sessionId) {
+          observedSessionIds.add(obj.sessionId)
+          bucket(sessions, obj, k)
+        } else {
+          orphanRecords.push(obj)
+        }
       }
     }, (loaded, size) => {
-      self.postMessage({ type: 'progress', fileName: file.name, loaded, total: size })
+      self.postMessage({ type: 'progress', fileName: name, loaded, total: size })
     })
+
+    // Drain held sessionId-less records. Only attribute to the file's session
+    // when the attribution is unambiguous; in a true multi-session file the
+    // analyst is better served by an explicit `__unknown__` bucket than a
+    // silent mis-attribution.
+    if (orphanRecords.length) {
+      const attrId = observedSessionIds.size === 1 ? [...observedSessionIds][0] : null
+      for (const rec of orphanRecords) {
+        if (attrId) rec.sessionId = attrId
+        // bucket() reads obj.sessionId || '__unknown__' so the no-attrId path
+        // naturally lands in __unknown__.
+        bucket(sessions, rec, 'transcript')
+      }
+    }
 
     // Flush a buffered Codex rollout file under its session id (fall back to the
     // file name when no session_meta was present).
     if (codexRecords.length) {
-      const sid = codexSessionId || file.name || '__unknown__'
+      const sid = codexSessionId || name || '__unknown__'
       for (const rec of codexRecords) bucketCodex(sessions, sid, rec, 'codex')
     }
 
@@ -89,9 +199,14 @@ async function parseFiles(files) {
     } else {
       result = normalizeTranscriptSession(sessionId, entry.records)
     }
-    // Skip metadata-only buckets (e.g. records lacking a sessionId) that
-    // produce no timeline events.
-    if (!result.events.length) continue
+    // Skip buckets that are truly empty (no records AND no events). A bucket
+    // can produce 0 events but still have records — e.g. a session whose only
+    // entries are file-history-snapshot fragments lifted into __unknown__ in
+    // older builds — and a forensic tool prefers to surface that over hiding
+    // it. With normalizeTranscriptSession now synthesizing orphan Agent events
+    // from sidechain-only buckets, the events.length check is rarely the
+    // discriminator anyway.
+    if (!result.events.length && !result.meta.recordCount) continue
     result.meta.parseErrors = 0
     self.postMessage({ type: 'session', sessionId, meta: result.meta, events: result.events })
     sessionCount++

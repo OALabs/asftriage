@@ -2,15 +2,19 @@
 import { ref, computed } from 'vue'
 import { useWorkspaceStore } from '../stores/workspace.js'
 import { useFlagStore } from '../stores/flags.js'
-import { SESSION_KIND } from '../lib/constants.js'
+import { SESSION_KIND, EVENT_TYPES, typeColor, errorColor } from '../lib/constants.js'
 import { formatTsShort } from '../lib/time.js'
 import { useUiStore } from '../stores/ui.js'
+import { unattachedTotal, unattachedTooltip, unattachedLabel } from '../lib/unattached.js'
 import GlobalActivityTimeline from './GlobalActivityTimeline.vue'
 import Icon from './Icon.vue'
 
 const ws = useWorkspaceStore()
 const flags = useFlagStore()
 const ui = useUiStore()
+
+const agentColor = computed(() => typeColor(ui.theme, EVENT_TYPES.AGENT))
+const warnColor = computed(() => errorColor(ui.theme))
 
 const filter = ref('')
 const sortBy = ref('start')
@@ -45,6 +49,11 @@ function topTools(s) {
 }
 function flagCount(sessionId) {
   return (flags.bySession[sessionId] || []).length
+}
+// Agent calls are NOT in toolHistogram (they're their own type), so the count
+// surfaces here separately. Forensic signal: how many sub-agent runs happened.
+function agentCount(s) {
+  return (s.perType && s.perType[EVENT_TYPES.AGENT]) || 0
 }
 </script>
 
@@ -107,6 +116,18 @@ function flagCount(sessionId) {
         <div class="mt-3 grid grid-cols-2 gap-1 text-[11px] text-muted">
           <span>{{ s.eventCount.toLocaleString() }} events</span>
           <span>{{ toolCount(s).toLocaleString() }} tool calls</span>
+          <span v-if="agentCount(s) > 0" class="font-medium" :style="{ color: agentColor }">
+            {{ agentCount(s) }} agent call{{ agentCount(s) === 1 ? '' : 's' }}
+          </span>
+          <span
+            v-if="unattachedTotal(s) > 0"
+            class="flex items-center gap-1 font-medium"
+            :style="{ color: warnColor }"
+            :title="unattachedTooltip(s)"
+          >
+            <Icon name="warning" :size="10" />
+            {{ unattachedLabel(s) }}
+          </span>
           <span class="col-span-2 truncate">{{ (s.models || []).join(', ') || '—' }}</span>
           <span class="col-span-2">{{ formatTsShort(s.startTs, ui.timezone) }} → {{ formatTsShort(s.endTs, ui.timezone) }}</span>
         </div>
